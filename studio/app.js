@@ -808,6 +808,49 @@
     return Object.keys(by).sort((a, b) => ["Portfolio", "CV", "Other"].indexOf(a) - ["Portfolio", "CV", "Other"].indexOf(b)).map((k) => {
       const l = by[k], one = l.length === 1, href = one ? l[0].url : (l.find((f) => /^https:\/\//.test(f.folder || "")) || {}).folder || l[0].url;
       return `<a class="chip link" href="${h(href)}" target="_blank" rel="noopener" title="${h(l.map((f) => f.name).join(", "))}">${h(k === "Other" ? "Files" : k)}${one ? "" : ` · ${l.length}`} ↗</a>`; }); };
+  // Add a file they sent (3 Dec 2026, Kostya): the reader lists each file an applicant sent on LinkedIn (a file there opens only with the
+  // recruiter's own LinkedIn sign-in, so no robot can save it), and she downloads it and chooses it here or drops it on the row. The browser
+  // reads it and sends it to Studio, signed in as she is (POST files/<ID>/add); Studio saves it in hello@'s Drive and puts the link in
+  // Files they sent. A file named as a CV is saved as a CV, whatever the kind picked.
+  const FILE_ADD_MAX = 25 * 1048576;
+  const fileAddHtml = (c) => `<form class="links wsform fileadd" data-fileadd="${h(c.id)}"><span class="lbl">Add a file they sent</span>
+        <div class="wsrow"><input type="file" name="file" multiple aria-label="File they sent"><select name="kind" aria-label="Kind of file"><option value="Portfolio">Portfolio</option><option value="CV">CV</option><option value="Other">Other</option></select><button type="button" class="btn small" data-fileact="add">Add</button></div>
+        <span class="saved" data-fileaddsaid>Download it from LinkedIn, then choose it here or drop it on this row. It goes to hello@'s Drive and onto this card.</span></form>`;
+  function bindFileAdd(c) {
+    const f = document.querySelector(`#recbody form[data-fileadd="${CSS.escape(c.id)}"]`);
+    if (!f || f.dataset.bound) return;
+    f.dataset.bound = "1";
+    const said = $("[data-fileaddsaid]", f), fileIn = $('input[name="file"]', f), kindIn = $('select[name="kind"]', f);
+    const say = (t, bad) => { said.textContent = t; said.classList.toggle("bad", !!bad); };
+    const busy = (on) => f.querySelectorAll("button, input, select").forEach((x) => { x.disabled = on; });
+    const b64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(file); });
+    const add = async (list) => {
+      const files = [...(list || [])];
+      if (!files.length) return say("Choose the file first.", true);
+      const bad = files.find((x) => !x.size || x.size > FILE_ADD_MAX);
+      if (bad) return say(`${bad.name} is ${bad.size ? "over 25 MB" : "empty"}. Nothing was saved.`, true);
+      busy(true);
+      const saved = [];
+      try {
+        for (const file of files) {
+          say(`Saving ${file.name}${files.length > 1 ? ` (${saved.length + 1} of ${files.length})` : ""}…`);
+          const head = JSON.stringify({ kind: kindIn.value, name: file.name, type: file.type || wsType(file) });
+          const r = await send("files/" + encodeURIComponent(c.id) + "/add", { method: "POST", headers: { "content-type": "text/plain;charset=utf-8" }, body: head + "\n" + await b64(file) });
+          c.files = JSON.stringify(r.files || []);
+          saved.push(r.added ? r.file.name : `${r.file.name} (already on the card)`);
+        }
+      } catch (e) { busy(false); return say(`${saved.length ? `Saved: ${saved.join(", ")}. ` : ""}Not saved: ${(e && e.message) || e}`, true); }
+      // the record read again, with the new links in Files they sent and its Application section open
+      forget(); await render(true); await openCandidate(c.id); openSec("app", true);
+      const again = document.querySelector(`#recbody form[data-fileadd="${CSS.escape(c.id)}"] [data-fileaddsaid]`);
+      if (again) again.textContent = `Saved: ${saved.join(", ")}.`;
+    };
+    $('[data-fileact="add"]', f).addEventListener("click", () => add(fileIn.files));
+    f.addEventListener("submit", (e) => { e.preventDefault(); add(fileIn.files); });
+    f.addEventListener("dragover", (e) => { e.preventDefault(); f.classList.add("over"); });
+    f.addEventListener("dragleave", () => f.classList.remove("over"));
+    f.addEventListener("drop", (e) => { e.preventDefault(); f.classList.remove("over"); add(e.dataTransfer && e.dataTransfer.files); });
+  }
   // Platform and country only: "LinkedIn Denmark, LinkedIn message" reads "LinkedIn Denmark"; the channel detail stays in the record
   function sourceShort(src) {
     const out = [];
@@ -1037,7 +1080,7 @@
   const earlierSummary = (c, sheets) => sheets.map((x) => { const v = Object.fromEntries(x.chips);
     if (!callsShown(c)) return mdPlain(stepName(c, x.title)) + (x.chips.length ? `: results ${FOLDED}` : "");
     return mdPlain(stepName(c, x.title)) + (v.Verdict ? `: ${v.Verdict}` : "") + (v.Weighted ? `, ${v.Weighted}` : ""); }).join(" · ");
-  // Empty when the record has none of it (an earlier round's hire imported with a name and a source only), so the section is hidden
+  // Always there since 3 Dec: the row to add a file they sent shows on every record, also one imported with a name and a source only
   function applicationHtml(c) {
     const kv = (k, v) => v ? `<dt>${h(k)}</dt><dd>${h(v)}</dd>` : "";
     const furthest = reachedIdx(c) > stageIdx(c.stage || "applied") ? stageLabel(reachedOf(c)) : "";
@@ -1046,6 +1089,7 @@
     const sent = sentFilesOf(c);
     return [facts ? `<dl class="kv">${facts}</dl>` : "", screeningBlock(c), cvBlock(c),
       sent.length ? `<div class="links"><span class="lbl">Files they sent</span><div class="chips">${sent.map((f) => linkChip(f.url, `${f.kind && f.kind !== "Portfolio" ? (f.kind === "Other" ? "File" : f.kind) + ": " : ""}${f.name}`)).join("")}</div></div>` : "",
+      fileAddHtml(c),
       links.length ? `<div class="links"><span class="lbl">Links she or he gave</span><div class="chips">${links.join("")}</div>${/drive\.google\.com/.test(c.cv || "") ? `<span class="muted small">The CV sits in hello@'s Drive. If the link asks for access, hello@ needs to share the "Corner Careers — Applications" folder with you once.</span>` : ""}</div>` : "",
       cvCheck(c),
       c.site_answer ? `<div class="answer"><span class="lbl">Written answer</span><p>${h(c.site_answer).replace(/\n+/g, "<br>")}</p></div>` : ""].filter(Boolean).join("\n      ");
@@ -1155,7 +1199,7 @@
         <div class="recside">${decisionHtml(c, id)}</div>
         <div class="recrest">${(sheets.length ? read : "") + sectionList(c, sheets).filter((x) => x[3]).map(([k, t, sm, b]) => section(k, t, sm, b, asked(c, k))).join("") + laterHtml(c)}</div></div>`, id, headHtml(c));
       if (focus) openSec(focus, true);
-      bindLater(c); bindScoreBlock(c); bindWsBlock(c); bindMsgs($("#recbody"), c); bindCvCheck($("#recbody"), () => render(true));
+      bindLater(c); bindScoreBlock(c); bindWsBlock(c); bindMsgs($("#recbody"), c); bindCvCheck($("#recbody"), () => render(true)); bindFileAdd(c);
     }
     bindRecordForm(c, id, carry);
     // the record J opens next, read ahead once this one is drawn
@@ -1199,6 +1243,7 @@
       if (k === "cards") bindScoreBlock(c);
       if (k === "ws") bindWsBlock(c);
       if (k === "msgs") bindMsgs($("#sec-msgs"), c);  // a blind record's, once its call is saved
+      if (k === "app") bindFileAdd(c);
     }
     const old = rest.querySelector(":scope > #reclater"), later = laterHtml(c);
     if (old) old.remove();
