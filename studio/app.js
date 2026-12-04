@@ -3205,7 +3205,7 @@
       : `<a class="stitle" href="${h(t.link)}" target="_blank" rel="noopener"${/^#doc\//.test(t.link) ? ` data-doc="${h(t.link.slice(5))}"` : ""}>${h(t.title)}</a>`;
     // the viewer's own comments carry Delete (Kostya, 23 Nov 2026; the Worker deletes only the writer's, since 17 Nov)
     const thread = (t) => `<div class="onbthread">${(by[t.id] || []).map((c) => `<div class="onbmsg"><span class="cmeta">${h(whoName(c.by))} · ${h(fmtTime(c.at))}${can && c.by === me && c.id != null ? ` · <button type="button" class="linkbtn onbdel" data-cdel="${h(c.id)}" aria-label="Delete your comment of ${h(fmtTime(c.at))}">Delete</button>` : ""}</span><p>${linkify(c.body)}</p></div>`).join("")}
-      ${can ? `<form class="onbform"><input name="body" maxlength="4000" autocomplete="off" placeholder="Write a comment" aria-label="Comment on ${h(t.title)}" value="${h(state.onbDraft[t.id] || "")}"><button type="submit" class="btn small">Send</button></form>` : ""}</div>`;
+      ${can ? `<form class="onbform"><textarea name="body" rows="1" maxlength="4000" placeholder="Write a comment" aria-label="Comment on ${h(t.title)}">${h(state.onbDraft[t.id] || "")}</textarea><button type="submit" class="btn small">Send</button></form>` : ""}</div>`;
     const failed = (t) => state.onbErr[t.id] ? `<span class="saved bad onberr">${h(state.onbErr[t.id])}</span>` : "";
     // A calls task (22 Nov): the role's applicants of the window, Claude's call, then the person's call and each manager's, each with
     // their reason. The viewer's own column is where they make theirs (the same screening call as on the record: one per person; the
@@ -3404,21 +3404,25 @@
         try { Object.assign(t, await api(path + encodeURIComponent(t.id), "PATCH", { status: v })); } catch (e) { t.status = was; again(); }
       });
       const toggle = (sel) => { state.onbOpen[t.id] = !state.onbOpen[t.id]; if (state.onbOpen[t.id]) state.onbRead[t.id] = true; again(); if (state.onbOpen[t.id]) { const i = inTask(t.id, sel); if (i) i.focus({ preventScroll: true }); } };
-      $("[data-thread]", li).addEventListener("click", () => toggle(".onbform input"));
+      $("[data-thread]", li).addEventListener("click", () => toggle(".onbform textarea"));
       const opener = $("[data-open]", li); if (opener) opener.addEventListener("click", () => toggle('textarea[name="answer"]'));
       const f = $(".onbform", li);
       if (f) {
-        const input = $("input", f);
-        if (input.value) f.dataset.dirty = "1";  // a draft carried over a redraw still holds the live refresh back
+        // A comment box, not a one-line input (4 Dec 2026, Kostya: "yes" to keeping Yana's line breaks; an <input> drops them): Enter
+        // starts a new line, Send or Cmd/Ctrl+Enter posts, and the box grows with the text up to the CSS max-height.
+        const input = $("textarea", f);
+        const grow = () => { input.style.height = "auto"; input.style.height = input.scrollHeight + 2 + "px"; };
+        if (input.value) { f.dataset.dirty = "1"; requestAnimationFrame(grow); }  // a draft carried over a redraw still holds the live refresh back
         // the page marks a form as edited on every keystroke (see refresh); an emptied draft is no edit
-        input.addEventListener("input", () => { state.onbDraft[t.id] = input.value; if (!input.value) setTimeout(() => { delete f.dataset.dirty; }, 0); });
+        input.addEventListener("input", () => { state.onbDraft[t.id] = input.value; grow(); if (!input.value) setTimeout(() => { delete f.dataset.dirty; }, 0); });
+        input.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); f.requestSubmit(); } });
         f.addEventListener("submit", async (e) => {
           e.preventDefault();
           const body = input.value.trim(), btn = $("button", f);
           if (!body) return;
           btn.disabled = true;
           try { const r = await api(path + encodeURIComponent(t.id) + "/comments", "POST", { body }); comments.push(r.comment); state.onbDraft[t.id] = ""; again();
-            const i = inTask(t.id, ".onbform input"); if (i) i.focus(); }
+            const i = inTask(t.id, ".onbform textarea"); if (i) i.focus(); }
           catch (err) { btn.disabled = false; }
         });
       }
@@ -3428,7 +3432,7 @@
         b.disabled = true;
         try { await api(path + encodeURIComponent(t.id) + "/comments/" + encodeURIComponent(b.dataset.cdel), "DELETE");
           const i = comments.findIndex((x) => String(x.id) === b.dataset.cdel); if (i >= 0) comments.splice(i, 1); again();
-          const f = inTask(t.id, ".onbform input"); if (f) f.focus({ preventScroll: true }); }
+          const f = inTask(t.id, ".onbform textarea"); if (f) f.focus({ preventScroll: true }); }
         catch (err) { b.disabled = false; }
       }));
       const af = $("form[data-answer]", li);
