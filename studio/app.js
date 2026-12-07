@@ -3267,7 +3267,16 @@
           <label><span class="lbl">Note to ${h(name)}</span><textarea name="note" rows="2" maxlength="2000" placeholder="Needed under ${pass}%: what to look at again">${h(note)}</textarea></label>
           <div class="formfoot">${failed(t)}<span class="cmeta">${a.score != null ? `${h(s.label)} · ${h(whoName(a.score_by))}, ${h(fmtTime(a.score_at))}` : `${pass}% or more passes`}</span>${a.score != null ? '<button type="button" class="linkbtn" data-unscore>Take it back</button>' : ""}<button type="submit" class="btn small">${a.score != null ? "Change" : "Confirm"}</button></div></form></div>`; };
     // the comment button shows a count only when there are comments (14 Nov live QA: a "0" on each of the 32 rows)
-    const row = (t) => { const list = by[t.id] || [], n = list.length, open = !!state.onbOpen[t.id], when = [t.time, t.with_whom, t.calls ? callsLine(t, callsTally(t)) : ""].filter(Boolean).join(" · ");
+    // A mirror: a task of another of her tabs (the Project Manager tasks in Week 4; Kostya, 7 Dec 2026). It is marked with that tab's name,
+    // its status is the one set there, and its title opens it there, where she ticks it and comments; this row changes nothing.
+    const MSTAT = { todo: "To do", doing: "Doing", done: "Done" };
+    const mirrorRow = (t) => { const m = t.mirror, st = t.status || "todo", where = m.tab || m.plan;
+      return `<li class="step onbtask onbmirror ${st === "done" ? "done" : ""}" data-task="${h(t.id)}"><div class="onbrow">
+          <span class="pill onbmst ${h(st)}" title="Its status in ${h(where)}">${h(MSTAT[st] || st)}</span>
+          <div class="onbmain">${m.missing ? `<span class="stitle">${h(t.title)}</span>` : `<a class="stitle" href="#onboarding/${h(m.plan)}/${h(m.task)}">${h(t.title)}</a>`}<span class="pill onbtag">${h(where)}</span><span class="pill kind-${h(t.kind)}">${h(t.kind)}</span>
+            <span class="cmeta">${m.missing ? "This task isn't there any more" : `The same task as in ${h(where)}: it is ticked and commented there${m.comments ? ` · ${m.comments} comment${m.comments === 1 ? "" : "s"}` : ""}`}</span></div></div></li>`; };
+    const row = (t) => { if (t.mirror) return mirrorRow(t);
+      const list = by[t.id] || [], n = list.length, open = !!state.onbOpen[t.id], when = [t.time, t.with_whom, t.calls ? callsLine(t, callsTally(t)) : ""].filter(Boolean).join(" · ");
       const fresh = !state.onbRead[t.id] && list.some(isNew), s = t.takes_answer ? stand(t) : null;
       const opener = s ? `<button type="button" class="btn ghost small onba ${s.k}" data-open aria-expanded="${open}">${h(s.label)}</button>`
         : t.calls ? `<button type="button" class="btn ghost small onba" data-open aria-expanded="${open}">Calls</button>`
@@ -3394,7 +3403,8 @@
     });
     view.querySelectorAll("a[data-doc]").forEach((a) => a.addEventListener("click", (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openDoc(a.dataset.doc); }));
     view.querySelectorAll("[data-jump]").forEach((b) => b.addEventListener("click", () => openOnbTask(view, b.dataset.jump)));
-    view.querySelectorAll("li.onbtask").forEach((li) => {
+    // (a mirror row has no status, comments or answer of its own: its title opens the task where it lives)
+    view.querySelectorAll("li.onbtask:not(.onbmirror)").forEach((li) => {
       const t = tasks.find((x) => x.id === li.dataset.task), a = answers[t.id], passed = !!(t.takes_answer && a && a.score != null && a.score >= pass);
       // a task that takes an answer is done when the answer passes: Done isn't set by hand, and a passed task stays done
       if (t.takes_answer) li.querySelectorAll('[data-seg="onbst"] button').forEach((b) => { if (passed || b.dataset.v === "done") { b.disabled = true; b.title = passed ? "Done: the answer passed" : "Done when the answer passes"; } });

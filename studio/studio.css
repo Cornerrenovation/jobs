@@ -874,6 +874,11 @@ ul.dsteps{list-style:none;margin:0;padding:4px 14px;background:var(--bg);border:
 .pill.kind-call{background:var(--call-bg);color:var(--call)}.pill.kind-watch{background:var(--watch-bg);color:var(--watch)}
 .pill.kind-read{background:var(--read-bg);color:var(--read)}.pill.kind-do{background:var(--do-bg);color:var(--do)}
 .onbrow .seg button:disabled{cursor:default}
+/* a mirror: a task of another tab (Week 4's Project Manager tasks), marked with that tab's name; its status is read-only here */
+.onbmirror{border-left:3px solid var(--accent)}
+.pill.onbtag{background:var(--accent);color:var(--white);font-weight:600}
+.pill.onbmst{flex:none;min-width:64px;text-align:center;padding:6px 10px}
+.pill.onbmst.done{background:var(--ok-bg);color:var(--ok)}.pill.onbmst.doing{background:var(--warn-bg);color:var(--warn)}
 .onba{flex:none}
 .onba[aria-expanded="true"]{border-color:var(--ink)}
 .onba.passed{color:var(--ok)}.onba.notyet{color:var(--warn)}
