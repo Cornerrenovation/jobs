@@ -3267,16 +3267,11 @@
           <label><span class="lbl">Note to ${h(name)}</span><textarea name="note" rows="2" maxlength="2000" placeholder="Needed under ${pass}%: what to look at again">${h(note)}</textarea></label>
           <div class="formfoot">${failed(t)}<span class="cmeta">${a.score != null ? `${h(s.label)} · ${h(whoName(a.score_by))}, ${h(fmtTime(a.score_at))}` : `${pass}% or more passes`}</span>${a.score != null ? '<button type="button" class="linkbtn" data-unscore>Take it back</button>' : ""}<button type="submit" class="btn small">${a.score != null ? "Change" : "Confirm"}</button></div></form></div>`; };
     // the comment button shows a count only when there are comments (14 Nov live QA: a "0" on each of the 32 rows)
-    // A mirror: a task of another of her tabs (the Project Manager tasks in Week 4; Kostya, 7 Dec 2026). It is marked with that tab's name,
-    // its status is the one set there, and its title opens it there, where she ticks it and comments; this row changes nothing.
-    const MSTAT = { todo: "To do", doing: "Doing", done: "Done" };
-    const mirrorRow = (t) => { const m = t.mirror, st = t.status || "todo", where = m.tab || m.plan;
-      return `<li class="step onbtask onbmirror ${st === "done" ? "done" : ""}" data-task="${h(t.id)}"><div class="onbrow">
-          <span class="pill onbmst ${h(st)}" title="Its status in ${h(where)}">${h(MSTAT[st] || st)}</span>
-          <div class="onbmain">${m.missing ? `<span class="stitle">${h(t.title)}</span>` : `<a class="stitle" href="#onboarding/${h(m.plan)}/${h(m.task)}">${h(t.title)}</a>`}<span class="pill onbtag">${h(where)}</span><span class="pill kind-${h(t.kind)}">${h(t.kind)}</span>
-            <span class="cmeta">${m.missing ? "This task isn't there any more" : `The same task as in ${h(where)}: it is ticked and commented there${m.comments ? ` · ${m.comments} comment${m.comments === 1 ? "" : "s"}` : ""}`}</span></div></div></li>`; };
-    const row = (t) => { if (t.mirror) return mirrorRow(t);
-      const list = by[t.id] || [], n = list.length, open = !!state.onbOpen[t.id], when = [t.time, t.with_whom, t.calls ? callsLine(t, callsTally(t)) : ""].filter(Boolean).join(" · ");
+    // A mirror is a task of another of her tabs shown here as well (the PM search tasks in Week 4; Kostya, 7 Dec 2026): the same row as
+    // every task, working the same way, saved on the task where it lives (tpath, below), with one quiet line in the row's meta saying so.
+    const row = (t) => {
+      const list = by[t.id] || [], n = list.length, open = !!state.onbOpen[t.id];
+      const when = [t.mirror ? `Synced with ${t.mirror.tab}` : "", t.time, t.with_whom, t.calls ? callsLine(t, callsTally(t)) : ""].filter(Boolean).join(" · ");
       const fresh = !state.onbRead[t.id] && list.some(isNew), s = t.takes_answer ? stand(t) : null;
       const opener = s ? `<button type="button" class="btn ghost small onba ${s.k}" data-open aria-expanded="${open}">${h(s.label)}</button>`
         : t.calls ? `<button type="button" class="btn ghost small onba" data-open aria-expanded="${open}">Calls</button>`
@@ -3310,6 +3305,8 @@
       ${sections.map((g) => `<div class="phase"><h3>${h(g.name)}${days[g.name] ? `<b>${h(days[g.name])}</b>` : ""}<span>${g.tasks.filter((t) => t.status === "done").length} / ${g.tasks.length}</span></h3><ul class="steps onbtasks">${g.tasks.map(row).join("")}</ul></div>`).join("")}
       ${who}</section>`;
     const again = () => drawOnboarding(view), path = onbPath(plan.id) + "/tasks/", inTask = (id, sel) => view.querySelector(`li[data-task="${CSS.escape(id)}"] ${sel}`);
+    // where a task is saved: its own plan, or for a mirror the plan it lives in
+    const tpath = (t) => t.mirror ? onbPath(t.mirror.plan) + "/tasks/" + encodeURIComponent(t.mirror.task) : path + encodeURIComponent(t.id);
     // after an answer or a score: the task's status and the rest follow, and the task stays in view
     // (a switch made while it read stays where it went: the fresh plan is kept for the switch back; review, 22 Nov)
     const reload = async (id) => { const p = await api(onbPath(plan.id)); state.onbKept[plan.id] = p;
@@ -3403,15 +3400,14 @@
     });
     view.querySelectorAll("a[data-doc]").forEach((a) => a.addEventListener("click", (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openDoc(a.dataset.doc); }));
     view.querySelectorAll("[data-jump]").forEach((b) => b.addEventListener("click", () => openOnbTask(view, b.dataset.jump)));
-    // (a mirror row has no status, comments or answer of its own: its title opens the task where it lives)
-    view.querySelectorAll("li.onbtask:not(.onbmirror)").forEach((li) => {
+    view.querySelectorAll("li.onbtask").forEach((li) => {
       const t = tasks.find((x) => x.id === li.dataset.task), a = answers[t.id], passed = !!(t.takes_answer && a && a.score != null && a.score >= pass);
       // a task that takes an answer is done when the answer passes: Done isn't set by hand, and a passed task stays done
       if (t.takes_answer) li.querySelectorAll('[data-seg="onbst"] button').forEach((b) => { if (passed || b.dataset.v === "done") { b.disabled = true; b.title = passed ? "Done: the answer passed" : "Done when the answer passes"; } });
       bindSeg(li, "onbst", async (v) => {
         if (v === t.status || !can) return;
         const was = t.status; t.status = v; again();  // shown at once; put back if the save fails
-        try { Object.assign(t, await api(path + encodeURIComponent(t.id), "PATCH", { status: v })); } catch (e) { t.status = was; again(); }
+        try { Object.assign(t, await api(tpath(t), "PATCH", { status: v })); } catch (e) { t.status = was; again(); }
       });
       const toggle = (sel) => { state.onbOpen[t.id] = !state.onbOpen[t.id]; if (state.onbOpen[t.id]) state.onbRead[t.id] = true; again(); if (state.onbOpen[t.id]) { const i = inTask(t.id, sel); if (i) i.focus({ preventScroll: true }); } };
       $("[data-thread]", li).addEventListener("click", () => toggle(".onbform textarea"));
@@ -3431,7 +3427,7 @@
           const body = input.value.trim(), btn = $("button", f);
           if (!body) return;
           btn.disabled = true;
-          try { const r = await api(path + encodeURIComponent(t.id) + "/comments", "POST", { body }); comments.push(r.comment); state.onbDraft[t.id] = ""; again();
+          try { const r = await api(tpath(t) + "/comments", "POST", { body }); comments.push(t.mirror ? { ...r.comment, task_id: t.id } : r.comment); state.onbDraft[t.id] = ""; again();
             const i = inTask(t.id, ".onbform textarea"); if (i) i.focus(); }
           catch (err) { btn.disabled = false; }
         });
@@ -3440,7 +3436,7 @@
       li.querySelectorAll("[data-cdel]").forEach((b) => b.addEventListener("click", async () => {
         if (!confirm("Delete your comment? The Slack message about it stays.")) return;
         b.disabled = true;
-        try { await api(path + encodeURIComponent(t.id) + "/comments/" + encodeURIComponent(b.dataset.cdel), "DELETE");
+        try { await api(tpath(t) + "/comments/" + encodeURIComponent(b.dataset.cdel), "DELETE");
           const i = comments.findIndex((x) => String(x.id) === b.dataset.cdel); if (i >= 0) comments.splice(i, 1); again();
           const f = inTask(t.id, ".onbform textarea"); if (f) f.focus({ preventScroll: true }); }
         catch (err) { b.disabled = false; }
@@ -3457,7 +3453,7 @@
           if (!body) { box.focus(); return; }
           btn.disabled = true;
           delete state.onbErr[t.id];
-          try { await api(path + encodeURIComponent(t.id) + "/answer", "PUT", { body }); state.onbAnswer[t.id] = null; store.set(onbKey(plan.id, t.id), ""); delete af.dataset.dirty; await reload(t.id); }
+          try { await api(tpath(t) + "/answer", "PUT", { body }); state.onbAnswer[t.id] = null; store.set(onbKey(plan.id, t.id), ""); delete af.dataset.dirty; await reload(t.id); }
           catch (err) { tell(t.id, err); try { await reload(t.id); } catch (e) { again(); } }  // refused (it passed meanwhile): the task as it is now, with the reason
         });
       }
@@ -3468,7 +3464,7 @@
         sf.addEventListener("input", keep);
         const save = async (body, btn) => {
           btn.disabled = true; delete state.onbErr[t.id];
-          try { await api(path + encodeURIComponent(t.id) + "/score", "PUT", { ...body, answer_at: a.at }); delete state.onbScore[t.id]; delete sf.dataset.dirty; await reload(t.id); }
+          try { await api(tpath(t) + "/score", "PUT", { ...body, answer_at: a.at }); delete state.onbScore[t.id]; delete sf.dataset.dirty; await reload(t.id); }
           catch (err) { tell(t.id, err); try { await reload(t.id); } catch (e) { again(); } }  // refused (she changed the answer meanwhile): the task as it is now, with the reason
         };
         sf.elements.note.addEventListener("input", () => sf.elements.note.setCustomValidity(""));
