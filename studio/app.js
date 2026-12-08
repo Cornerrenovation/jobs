@@ -823,6 +823,16 @@
     const said = $("[data-fileaddsaid]", f), fileIn = $('input[name="file"]', f), kindIn = $('select[name="kind"]', f);
     const say = (t, bad) => { said.textContent = t; said.classList.toggle("bad", !!bad); };
     const busy = (on) => f.querySelectorAll("button, input, select").forEach((x) => { x.disabled = on; });
+    // Remove, next to each file in Files they sent: asks first, takes the link off the card (DELETE files/<ID>?url=), the file stays in Drive
+    document.querySelectorAll("#recbody [data-filedel]").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm(`Remove ${b.dataset.filename} from ${c.name}'s card? The file stays in hello@'s Drive.`)) return;
+      b.disabled = true;
+      try { await api("files/" + encodeURIComponent(c.id) + "?url=" + encodeURIComponent(b.dataset.filedel), "DELETE"); }
+      catch (e) { b.disabled = false; return say(`${b.dataset.filename} wasn't removed: ${(e && e.message) || e}`, true); }
+      forget(); await render(true); await openCandidate(c.id); openSec("app", true);
+      const again = document.querySelector(`#recbody form[data-fileadd="${CSS.escape(c.id)}"] [data-fileaddsaid]`);
+      if (again) again.textContent = `Removed ${b.dataset.filename} from the card. It's still in hello@'s Drive.`;
+    }));
     const b64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(file); });
     const add = async (list) => {
       const files = [...(list || [])];
@@ -1088,7 +1098,9 @@
     const facts = kv("Location", c.location) + kv("Email", c.email) + kv("English, self-rated", c.english) + kv("Headline", c.headline) + kv("Referred by", c.referred_by) + kv("Furthest stage", furthest) + kv("Scores", c.scores) + kv("Latest reply", c.latest_reply) + kv("Last contact", c.last_contact);
     const sent = sentFilesOf(c);
     return [facts ? `<dl class="kv">${facts}</dl>` : "", screeningBlock(c), cvBlock(c),
-      sent.length ? `<div class="links"><span class="lbl">Files they sent</span><div class="chips">${sent.map((f) => linkChip(f.url, `${f.kind && f.kind !== "Portfolio" ? (f.kind === "Other" ? "File" : f.kind) + ": " : ""}${f.name}`)).join("")}</div></div>` : "",
+      // each file can be taken off the card, as a comment can be deleted (8 Dec 2026, Yana: a CV of someone else's on Fernando Testoni's
+      // card, and nothing to remove it with); the file stays in hello@'s Drive
+      sent.length ? `<div class="links"><span class="lbl">Files they sent</span><div class="chips">${sent.map((f) => `<span class="sentfile">${linkChip(f.url, `${f.kind && f.kind !== "Portfolio" ? (f.kind === "Other" ? "File" : f.kind) + ": " : ""}${f.name}`)}<button type="button" class="linkbtn" data-filedel="${h(f.url)}" data-filename="${h(f.name)}" aria-label="Remove ${h(f.name)} from this card">Remove</button></span>`).join("")}</div></div>` : "",
       fileAddHtml(c),
       links.length ? `<div class="links"><span class="lbl">Links she or he gave</span><div class="chips">${links.join("")}</div>${/drive\.google\.com/.test(c.cv || "") ? `<span class="muted small">The CV sits in hello@'s Drive. If the link asks for access, hello@ needs to share the "Corner Careers — Applications" folder with you once.</span>` : ""}</div>` : "",
       cvCheck(c),

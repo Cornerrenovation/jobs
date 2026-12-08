@@ -1060,3 +1060,4 @@ button.dlater:hover .lbl{color:var(--ink)}
 /* A step's mark that asks for something ("Add the reason: your call differs from Claude's.") takes its own line under the reason: in the
    320px panel the max-content column squeezed the reason box to nothing and ran the words off the panel (23 Nov) */
 .decision .drow>.dact:has(.saved.bad){grid-column:1/-1;justify-content:flex-start;margin-bottom:0}
+.sentfile{display:inline-flex;align-items:center;gap:6px}.sentfile .linkbtn{font-size:13px;color:var(--muted)}
