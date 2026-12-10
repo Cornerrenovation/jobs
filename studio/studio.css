@@ -576,6 +576,15 @@ details.q ul{margin:4px 0 0;padding-left:16px;display:flex;flex-direction:column
 .scctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .scctl input{flex:1;min-width:200px}
 @media (max-width:720px){.anchors{grid-template-columns:1fr}}
+/* Yana's intro call scorecard v3 (10 Dec 2026): the question to ask over the anchors, the recorded lines, and a stage's reference rule */
+.scask{margin:0;font-size:12.5px;line-height:1.45;color:var(--text)}
+.scask .lbl{margin-right:6px}
+.scedit.rec textarea{min-height:56px}
+.sctable tr.recrow td{background:var(--card)!important}
+/* a recorded line is typed in a multi-line box (KPIs: target, projects, calls, conversion...): its line breaks show as typed */
+.sctable tr.recrow .scnote,.scedit.rec .scnote{white-space:pre-line}
+.scref{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-left:3px solid var(--warn);background:var(--warn-bg);border-radius:0 6px 6px 0}
+.scref p{margin:0;font-size:13px;line-height:1.5;color:var(--text)}
 .toolbar select{width:auto;min-width:150px;max-width:240px}
 
 /* Candidates: sortable headers and confidence (26 Oct) */
@@ -988,6 +997,11 @@ ul.dsteps{list-style:none;margin:0;padding:4px 14px;background:var(--bg);border:
 .subps .subwait .subt{color:var(--muted);font-weight:500}
 /* Next step in the Decision panel: wraps and grows with its text */
 .form textarea.fit{min-height:0;resize:none;line-height:1.45;overflow-y:auto}
+/* Notes in the Decision panel (10 Dec 2026, Yana: "I'll now be writing longer notes after intro calls, and the current window is very
+   small"): 12 lines to start (rows in app.js), taller as the text grows (growArea) or by its corner, and never taller than the panel shows
+   between its top and the Save bar (the body's height less the panel's 52px, its padding, the bar and the field's label), so the line typed
+   stays in sight above the bar. On a phone the record scrolls as one page, and 70% of the screen is the cap. */
+.decision textarea[name="notes"]{resize:vertical;max-height:max(140px,min(70vh,calc(var(--rbh,80vh) - 190px)))}
 /* Messages: the earlier messages behind one fold, the screening message once sent as one line, no empty concern */
 .convolist{display:flex;flex-direction:column;gap:8px;margin-top:8px}
 .convo details.convomore>summary{font-size:13px}

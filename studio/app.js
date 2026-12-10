@@ -442,6 +442,9 @@
   // A text box that grows with its text, up to its data-max height (px, about four lines when not set)
   const fitArea = (ta) => { if (!ta.getClientRects().length) return;  // hidden (a step's edit row before Edit): fitted when it shows
     ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight + 2, Number(ta.dataset.max) || 108) + "px"; };
+  // The same while a long text is typed (the record's Notes, 10 Dec 2026): taller once the text no longer fits, never shorter, so a height
+  // the person dragged by the box's corner stays; the box's CSS max-height is the cap
+  const growArea = (ta) => { if (ta.getClientRects().length && ta.scrollHeight > ta.clientHeight) ta.style.height = ta.scrollHeight + 2 + "px"; };
   // A field that holds one line (a reason, a next step) shown in a box that wraps: a line break pasted into it becomes a space
   const oneLine = (s) => String(s).replace(/\s*[\r\n]+\s*/g, " ");
 
@@ -1138,7 +1141,7 @@
         <label><span class="lbl">Stage</span>${stageSelect(c)}</label>
         <label><span class="lbl">Due</span>${dateField("due", c.due)}<span class="duelate" data-duelate>${lateSay(daysLate(c))}</span></label>
         <label class="full"><span class="lbl">Next step</span><textarea name="next_step" class="fit oneline" rows="2" data-max="168">${h(c.next_step)}</textarea></label>
-        <label class="full"><span class="lbl">Notes</span><textarea name="notes">${h(c.notes)}</textarea></label>
+        <label class="full"><span class="lbl">Notes</span><textarea name="notes" rows="12" data-max="4000">${h(c.notes)}</textarea></label>
         <details class="fold plain more full"><summary>Referral and hire fields</summary><div class="form inner">
           <label><span class="lbl">Referred by</span><input name="referred_by" value="${h(c.referred_by)}" placeholder="Who on the team or in our network"></label>
           <label><span class="lbl">Referral bounty</span><input name="bounty" value="${h(c.bounty)}" placeholder="Blank until Kostya sets it"></label>
@@ -1334,6 +1337,14 @@
       _edits: () => ({ cid: id, fields: changed(), decs: Object.fromEntries(decRows().filter(rowDirty).map((r) => [r.dataset.dstep, rowVal(r)])) }) });
     bindDecisions(c);
     f.addEventListener("input", marks);
+    // Notes (10 Dec 2026, Yana: "I'll now be writing longer notes after intro calls, and the current window is very small"): 12 lines to
+    // start (rows), sized to its text when drawn (fitArea; its data-max is past any cap, so studio.css's max-height decides, also when sync or
+    // apply puts a text in it), then taller as she types (growArea), with the line typed kept clear of the Save bar
+    const notes = f.elements.notes;
+    if (notes) {
+      notes.addEventListener("input", () => { const was = notes.offsetHeight; growArea(notes); if (notes.offsetHeight > was) clearOfFoot(notes); });
+      fitArea(notes); requestAnimationFrame(() => fitArea(notes));
+    }
     // A new record's heading and whose call it is follow the search picked (23 Nov audit: they stayed the first search's, "Brand & Content"
     // and "Kostya makes this call" over a sales designer); a call and a reason already picked stay
     if (!id && f.elements.role_id) f.elements.role_id.addEventListener("change", () => {
@@ -2231,12 +2242,25 @@
   // ---------- interview scorecards: the AI recruiter drafts, people confirm or edit, Studio puts the scorers side by side ----------
   const scorerName = (s) => s === "ai" ? "AI recruiter" : whoName(s);
   const scorerRank = (s) => { if (s === "ai") return 0; const i = people().findIndex((x) => x.email === s); return i < 0 ? 99 : i + 1; };  // the AI's card first, then people in the order they got a login
+  // A row's kind: "scored", "must_pass" or, since 10 Dec 2026, "recorded" (the sales designer intro's KPIs, render tool and pay: written
+  // down on the card, never scored; anchor_1 says what to write down). refRule(stage): that stage's rule when it is a reference only
+  // ({text, note}, auto false: Kostya, 10 Dec 2026), shown on its tab, with no decision computed there; null otherwise and on an older Worker.
   function rubricOf(roleId) {
     const fam = familyOf(roleOf(roleId)), rule = (state.boot.rubric_rules || []).find((r) => r.role_id === fam);
     if (!rule) return null;
     const rows = (state.boot.rubrics || []).filter((r) => r.role_id === fam);
-    return { fam, rule, stages: JSON.parse(rule.stages || "[]"), scored: rows.filter((r) => r.kind !== "must_pass"), must: rows.find((r) => r.kind === "must_pass") || null };
+    let sr = {}; try { sr = JSON.parse(rule.stage_rules || "{}") || {}; } catch (e) { sr = {}; }
+    return { fam, rule, stages: JSON.parse(rule.stages || "[]"), scored: rows.filter((r) => r.kind !== "must_pass" && r.kind !== "recorded"),
+      recorded: rows.filter((r) => r.kind === "recorded"), must: rows.find((r) => r.kind === "must_pass") || null,
+      refRule: (st) => sr[st] && sr[st].auto === false ? sr[st] : null };
   }
+  // The anchors under a criterion: 1 to 4 where the rubric has all four (Yana's intro call scorecard v3, 10 Dec 2026), else 1 and 4 as before;
+  // the question to ask over them
+  const ANCHOR_WORDS = ["Weak", "Partial", "Good", "Strong"];
+  const anchorsHtml = (r) => r.anchor_2 || r.anchor_3
+    ? `<div class="anchors">${[r.anchor_1, r.anchor_2, r.anchor_3, r.anchor_4].map((t, i) => `<span><b>${i + 1} · ${ANCHOR_WORDS[i]}</b> ${h(t)}</span>`).join("")}</div>`
+    : `<div class="anchors"><span><b>1</b> ${h(r.anchor_1)}</span><span><b>4</b> ${h(r.anchor_4)}</span></div>`;
+  const askHtml = (r) => r.ask ? `<p class="scask"><span class="lbl">Ask</span> ${h(r.ask)}</p>` : "";
   const cardsFor = (cid) => (state.cards || []).filter((k) => k.candidate_id === cid);
   // The Scorecards section once there is a card, or once the first scored call is near: a call booked (a screen call is the PM and sales
   // designer intro), or for PM's message screen the message sent (14 Nov review: "No cards yet" on every card, a screening decline's too)
@@ -2262,13 +2286,18 @@
     const tested = (r) => (r.stages || "").split(",").includes(cur);
     const rowsFor = rub.scored.filter((r) => tested(r) || here.some((k) => itemOf(k, r.id).score != null));
     const untested = rub.scored.filter((r) => !rowsFor.includes(r));
+    // A stage whose rule is a reference only (the sales designer intro, Kostya 10 Dec 2026) shows no weights, minimums or decision: its
+    // number is the average the rule reads, and the rule itself sits at the foot. Its recorded lines (KPIs, render tool, pay) follow the
+    // scores, each card's words side by side.
+    const ref = rub.refRule(cur), recRows = rub.recorded.filter((r) => tested(r) || here.some((k) => (itemOf(k, r.id).note || "").trim()));
+    const weightNote = (r) => ref ? "" : `${r.weight}%${r.min_score ? ` · at least ${r.min_score}` : ""}`;
     let gaps = 0;
     const head = `<tr><th>Criterion</th>${here.map((k) => `<th>${h(scorerName(k.scorer))}<small>${k.kind === "ai" ? "draft from the transcript" : k.entered_by ? "entered for them" : k.started_from === "draft" ? "started from the draft" : "scored blind"}${k.hindsight ? " · after the outcome" : ""}</small></th>`).join("")}</tr>`;
     const body = rowsFor.map((r) => {
       const vals = here.map((k) => itemOf(k, r.id).score).filter((v) => v != null);
       const gap = vals.length > 1 ? Math.max(...vals) - Math.min(...vals) : 0;
       if (gap > 1) gaps++;
-      return `<tr class="${gap > 1 ? "gap" : ""}"><td><span class="clabel">${h(r.label)}</span><small>${r.weight}%${r.min_score ? ` · at least ${r.min_score}` : ""}${tested(r) ? "" : " · not usually tested here"}</small>${gap > 1 ? pill("gap " + gap, "warn") : ""}</td>
+      return `<tr class="${gap > 1 ? "gap" : ""}"><td><span class="clabel">${h(r.label)}</span><small>${[weightNote(r), tested(r) ? "" : "not usually tested here"].filter(Boolean).join(" · ")}</small>${gap > 1 ? pill("gap " + gap, "warn") : ""}</td>
         ${here.map((k) => { const it = itemOf(k, r.id); return `<td>${it.score != null ? `<b class="sc">${it.score}</b>` : '<span class="muted">–</span>'}${it.note ? `<span class="scnote">${h(it.note)}</span>` : ""}${quotesHtml(it.quotes)}</td>`; }).join("")}</tr>`;
     }).join("");
     const mustRow = rub.must && (rub.must.stages.split(",").includes(cur) || here.some((k) => k.must_pass)) ? (() => {
@@ -2277,9 +2306,19 @@
       if (split) gaps++;
       return `<tr class="mustrow ${split ? "gap" : ""}"><td><span class="clabel">Must-pass: ${h(rub.must.label)}</span>${split ? pill("scorers disagree", "warn") : ""}</td>${here.map((k) => `<td>${mustPill(k.must_pass)}${k.must_pass_note ? `<span class="scnote">${h(k.must_pass_note)}</span>` : ""}</td>`).join("")}</tr>`;
     })() : "";
-    const foot = `<tr class="totrow"><td><span class="clabel">Weighted so far</span><small>over the criteria each card scored</small></td>${here.map((k) => `<td><b class="sc">${k.weighted != null ? Number(k.weighted).toFixed(2) : "–"}</b><small>${k.scored} of ${rub.scored.length}</small></td>`).join("")}</tr>
+    const recBody = recRows.map((r) => `<tr class="recrow"><td><span class="clabel">${h(r.label)}</span><small>recorded, not scored</small></td>${here.map((k) => { const it = itemOf(k, r.id);
+      return `<td>${(it.note || "").trim() ? `<span class="scnote">${h(it.note)}</span>` : '<span class="muted">–</span>'}${quotesHtml(it.quotes)}</td>`; }).join("")}</tr>`).join("");
+    // a criterion taken out of rubrics.json (or renamed to a new id) stays readable on the cards that scored it, under its id; before, its
+    // score counted in the card's stored grade but sat on no row
+    const inRubric = new Set(rub.scored.concat(rub.recorded).map((r) => r.id));
+    const gone = [...new Set(here.flatMap((k) => (k.items || []).filter((i) => !inRubric.has(i.criterion_id) && (i.score != null || (i.note || "").trim())).map((i) => i.criterion_id)))];
+    const goneBody = gone.map((id) => `<tr class="recrow"><td><span class="clabel">${h(id)}</span><small>no longer in this scorecard</small></td>${here.map((k) => { const it = itemOf(k, id);
+      return `<td>${it.score != null ? `<b class="sc">${it.score}</b>` : '<span class="muted">–</span>'}${it.note ? `<span class="scnote">${h(it.note)}</span>` : ""}${quotesHtml(it.quotes)}</td>`; }).join("")}</tr>`).join("");
+    // a reference-only stage: the average of that stage's rows each card scored (the Worker's grade), and no decision row
+    const foot = ref ? `<tr class="totrow"><td><span class="clabel">Average so far</span><small>over this stage's rows each card scored</small></td>${here.map((k) => `<td><b class="sc">${k.weighted != null ? Number(k.weighted).toFixed(2) : "–"}</b></td>`).join("")}</tr>`
+      : `<tr class="totrow"><td><span class="clabel">Weighted so far</span><small>over the criteria each card scored</small></td>${here.map((k) => `<td><b class="sc">${k.weighted != null ? Number(k.weighted).toFixed(2) : "–"}</b><small>${k.scored} of ${rub.scored.length}</small></td>`).join("")}</tr>
       <tr class="totrow"><td><span class="clabel">Decision rule</span></td>${here.map((k) => `<td>${decisionPill(k.decision)}</td>`).join("")}</tr>`;
-    const tableHtml = here.length ? `<div class="tablewrap sctable"><table><thead>${head}</thead><tbody>${body}${mustRow}${foot}</tbody></table></div>
+    const tableHtml = here.length ? `<div class="tablewrap sctable"><table><thead>${head}</thead><tbody>${body}${recBody}${goneBody}${mustRow}${foot}</tbody></table></div>
       ${untested.length ? `<p class="muted small">Tested at other stages: ${untested.map((r) => h(r.label)).join(", ")}.</p>` : ""}
       ${here.map((k) => k.summary ? `<p class="small scsum"><b>${h(scorerName(k.scorer))}:</b> ${h(k.summary)}</p>` : "").join("")}
       ${here.filter((k) => k.source).map((k) => `<p class="muted small">${h(scorerName(k.scorer))} · ${k.entered_by ? "entered by Claude from " : "from "}${h(k.source)}</p>`).join("")}` : "";
@@ -2298,24 +2337,39 @@
       ${known ? `<p class="muted small">This candidate's outcome is already known, so cards saved here can't be blind. They show the rubric at work but don't count in Calibration.</p>` : ""}
       ${actions ? `<div class="pact">${actions}</div>` : ""}
       ${edit ? cardEditor(c, rub, cur, edit, ai, mine) : ""}
-      <p class="muted small">${h(rub.rule.decision)} The AI recruiter's card is advice; the people who interview decide.</p></div>`;
+      ${ref ? `<div class="scref"><span class="lbl">Reference rule · not an automatic decision</span><p>${h(ref.text)}</p>${ref.note ? `<p class="muted small">${h(ref.note)}</p>` : ""}</div>
+      <p class="muted small">Studio computes no decision at this stage. The AI recruiter's card is advice; the people who interview decide.</p>`
+        : `<p class="muted small">${h(rub.rule.decision)} The AI recruiter's card is advice; the people who interview decide.</p>`}</div>`;
   }
   function cardEditor(c, rub, stage, edit, ai, mine) {
     const base = edit.mode === "edit" ? mine : edit.mode === "draft" ? ai : null;
     const val = (r) => base ? itemOf(base, r.id) : {};
     const scoreSeg = (r) => { const v = val(r).score; return `${seg("sc-" + r.id, [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["", "–"]], v == null ? "" : String(v))}<input type="hidden" name="score:${h(r.id)}" value="${v == null ? "" : v}">`; };
     const tested = (r) => (r.stages || "").split(",").includes(stage);
+    const ref = rub.refRule(stage);  // a reference-only stage (the sales designer intro, 10 Dec 2026): no weights or minimums by the labels
     const row = (r) => { const a = edit.mode !== "blank" && ai ? itemOf(ai, r.id) : null;
-      return `<div class="scedit"><div class="schead"><span class="clabel">${h(r.label)}</span><small>${r.weight}%${r.min_score ? ` · at least ${r.min_score}` : ""}</small></div>
-        <div class="anchors"><span><b>1</b> ${h(r.anchor_1)}</span><span><b>4</b> ${h(r.anchor_4)}</span></div>
+      return `<div class="scedit"><div class="schead"><span class="clabel">${h(r.label)}</span><small>${ref ? "" : `${r.weight}%${r.min_score ? ` · at least ${r.min_score}` : ""}`}</small></div>
+        ${askHtml(r)}${anchorsHtml(r)}
         ${a && a.score != null ? `<div class="aibox"><span class="lbl">AI recruiter: ${a.score}</span>${a.note ? `<span class="scnote">${h(a.note)}</span>` : ""}${quotesHtml(a.quotes)}</div>` : ""}
         <div class="scctl">${scoreSeg(r)}<input name="note:${h(r.id)}" value="${h(val(r).note || "")}" placeholder="Why, in one line"></div></div>`; };
+    // a recorded line (KPIs, render tool, pay): what they said, written down and never scored; the empty score field sends it as an item
+    // with no score, its words in the note
+    const recRow = (r) => { const a = edit.mode !== "blank" && ai ? itemOf(ai, r.id) : null;
+      return `<div class="scedit rec"><div class="schead"><span class="clabel">${h(r.label)}</span><small>recorded, not scored</small></div>
+        ${askHtml(r)}${r.anchor_1 ? `<p class="scask"><span class="lbl">Write down</span> ${h(r.anchor_1)}</p>` : ""}
+        ${a && (a.note || "").trim() ? `<div class="aibox"><span class="lbl">AI recruiter</span><span class="scnote">${h(a.note)}</span>${quotesHtml(a.quotes)}</div>` : ""}
+        <input type="hidden" name="score:${h(r.id)}" value=""><textarea name="note:${h(r.id)}" rows="2" aria-label="${h(r.label)}">${h(val(r).note || "")}</textarea></div>`; };
     const main = rub.scored.filter(tested), rest = rub.scored.filter((r) => !tested(r));
+    const recs = rub.recorded.filter((r) => tested(r) || (val(r).note || "").trim());
     const m = base ? base.must_pass || "" : "";
+    // on a reference-only stage the must-pass shows only where that stage tests it or the card holds one (the sales designer intro would
+    // otherwise offer the role-play's "Next meeting booked" right under Next-step control); every other stage as before
+    const mustHere = !!rub.must && (!ref || (rub.must.stages || "").split(",").includes(stage) || !!m);
     return `<form id="scform" class="scform"><span class="lbl">${edit.mode === "edit" ? "Your card" : edit.mode === "draft" ? "Your card, starting from the AI draft" : "Your card, scored blind"} · ${h(scorerName(state.boot.who))}</span>
       ${main.map(row).join("")}
+      ${recs.length ? `<span class="lbl">Recorded, not scored</span>${recs.map(recRow).join("")}` : ""}
       ${rest.length ? `<details class="fold plain"><summary>Criteria usually tested at other stages (${rest.length})</summary>${rest.map(row).join("")}</details>` : ""}
-      ${rub.must ? `<div class="scedit"><div class="schead"><span class="clabel">Must-pass: ${h(rub.must.label)}</span></div><div class="anchors"><span><b>Pass</b> ${h(rub.must.anchor_4)}</span><span><b>Fail</b> ${h(rub.must.anchor_1)}</span></div>
+      ${mustHere ? `<div class="scedit"><div class="schead"><span class="clabel">Must-pass: ${h(rub.must.label)}</span></div><div class="anchors"><span><b>Pass</b> ${h(rub.must.anchor_4)}</span><span><b>Fail</b> ${h(rub.must.anchor_1)}</span></div>
         <div class="scctl">${seg("scmust", [["pass", "Pass"], ["fail", "Fail"], ["unclear", "Unclear"], ["", "–"]], m)}<input type="hidden" name="must_pass" value="${h(m)}"><input name="must_pass_note" value="${h(base ? base.must_pass_note || "" : "")}" placeholder="What decided it"></div></div>` : ""}
       <label><span class="lbl">Summary</span><textarea name="summary" rows="3">${h(edit.mode === "edit" && mine ? mine.summary || "" : "")}</textarea></label>
       <div class="formfoot"><button type="button" class="btn ghost small" data-sccancel>Cancel</button><button type="submit" class="btn">Save my card</button></div></form>`;
@@ -2764,13 +2818,15 @@
   // the space the dialog has (studio.css gives a record the window's height), and a closed dialog's 0 is no reading (14 Nov review).
   if (window.ResizeObserver) new ResizeObserver(() => { const hgt = $("#recbody").clientHeight; if (hgt > 0) $("#recdlg").style.setProperty("--rbh", hgt + "px"); }).observe($("#recbody"));
   // A field focused in the panel (Tab, a click, a step opened) is kept clear of the sticky Save bar at its foot (second 14 Nov review, WCAG 2.2
-  // 2.4.11: Due, Notes and a step's controls landed under it; the bar's scroll-padding in studio.css alone left Notes 27px under it)
-  $("#recbody").addEventListener("focusin", (e) => requestAnimationFrame(() => {
-    const t = e.target, d = t.closest && t.closest(".recside .decision"), foot = d && d.querySelector(".formfoot");
+  // 2.4.11: Due, Notes and a step's controls landed under it; the bar's scroll-padding in studio.css alone left Notes 27px under it); so is
+  // Notes as it grows with the text typed (10 Dec 2026)
+  const clearOfFoot = (t) => {
+    const d = t.closest && t.closest(".recside .decision"), foot = d && d.querySelector(".formfoot");
     if (!foot || t.closest(".formfoot") || getComputedStyle(foot).position !== "sticky") return;
     const over = t.getBoundingClientRect().bottom + 8 - foot.getBoundingClientRect().top;
     if (over > 0) d.scrollTop += over;
-  }));
+  };
+  $("#recbody").addEventListener("focusin", (e) => requestAnimationFrame(() => clearOfFoot(e.target)));
   $("#recdlg").addEventListener("scroll", () => { const d = $("#recdlg"); d.classList.toggle("scrolled", d.scrollTop > 4); });
   // Closing a record opened from a link leaves the address at the list, so a reload doesn't open it again.
   const leaveLink = () => { if (/^#candidates\//.test(location.hash)) histReplace(null, "#candidates"); };
