@@ -1075,3 +1075,29 @@ button.dlater:hover .lbl{color:var(--ink)}
    320px panel the max-content column squeezed the reason box to nothing and ran the words off the panel (23 Nov) */
 .decision .drow>.dact:has(.saved.bad){grid-column:1/-1;justify-content:flex-start;margin-bottom:0}
 .sentfile{display:inline-flex;align-items:center;gap:6px}.sentfile .linkbtn{font-size:13px;color:var(--muted)}
+/* Notifications (14 Dec 2026): one card per notification, in the Screening cards' language. The eyebrow carries the check, "urgent" in the
+   "decline not sent" style, when it was sent and its due; the body keeps its line breaks, a "> " line reads as a quote in Claude's read's
+   style (italic, the CV quotes' rule at its left); the card a #notices/<id> link names is marked as a row the Candidates list returns to.
+   Kostya's QA row sits under a line of its own. The tab's count is plain text in its label: no badge, dot or colour (Kostya, 8 Dec). */
+.ntclist{display:flex;flex-direction:column;gap:12px}
+.card.ntc{display:flex;flex-direction:column;gap:10px;padding:16px 18px;min-width:0}
+.card.ntc.lastopen{box-shadow:inset 3px 0 0 var(--accent)}
+.ntceye{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;line-height:1.5}
+.ntceye .wsflag{margin-top:0;font-family:var(--f);text-transform:none;letter-spacing:0}
+.card.ntc h3{overflow-wrap:anywhere}
+.ntcbody{display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.55;max-width:80ch}
+.ntcbody p{white-space:pre-wrap;overflow-wrap:anywhere}
+.ntcbody blockquote{margin:0;padding:2px 0 2px 10px;border-left:3px solid var(--warn-bg);font-style:italic;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.ntcact,.ntcstat{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ntcstat>span{font-size:13.5px;color:var(--muted);overflow-wrap:anywhere;min-width:0}
+.ntcact .linkbtn{font-size:13px;color:var(--muted)}
+.ntcnote{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1 1 100%}
+.ntcnote input{flex:1 1 280px;min-width:0;padding:7px 10px}
+.ntcqa{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding-top:10px;border-top:1px solid var(--line)}
+.ntcqa input{flex:1 1 220px;min-width:0;padding:6px 10px;font-size:13.5px}
+.card.ntc>.saved{font-size:12.5px}
+@media (max-width:600px){
+  .card.ntc{padding:14px}
+  .card.ntc .btn,.card.ntc .seg button,.ntcact .linkbtn{min-height:40px}
+  .ntcnote input,.ntcqa input{flex-basis:100%}
+}

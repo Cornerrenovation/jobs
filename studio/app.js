@@ -44,7 +44,7 @@
     ["Screen call", ["screen booked", "screen done"]], ["First interview", ["interview booked", "interview done"]], ["Test assignment", ["work sample"]],
     ["Second interview", ["2nd interview booked", "2nd interview done"]], ["References", ["references"]], ["Offer", ["offer"]], ["Hired", ["hired"]]];
   const CALLS = ["", "Shortlist", "Hold", "Decline"];
-  const VIEWS = ["week", "checklists", "pipeline", "candidates", "screening", "calibration", "outreach", "templates", "activity", "onboarding", "posts"];
+  const VIEWS = ["week", "checklists", "pipeline", "candidates", "screening", "calibration", "outreach", "templates", "activity", "notices", "onboarding", "posts"];
   const CALL_RANK = { Shortlist: 0, Hold: 1, Decline: 2 }, CONF_RANK = { High: 0, Medium: 1, Low: 2 };
   // Each person's screening rows of a candidate (19 Nov, "calls"): the open record's own read (freshest), else the lists' (need "screens"),
   // else null (not read here: the record's one call stands in).
@@ -65,13 +65,19 @@
     // and K); the record last opened (its row is marked); a record opened from the list, which is a history entry of its own
     moreOpen: false, listIds: [], recOrder: null, lastOpen: "", pushedRec: "",
     decisions: null, secAsk: {}, dOpen: {}, carry: null,
-    subOpen: {}, focusSec: "", onb: null, onbPlan: "", onbOpen: {}, onbDraft: {}, onbAnswer: {}, onbScore: {}, onbErr: {}, onbVisit: null, onbRead: {}, onbCall: {}, onbCallErr: {}, onbKept: {}, onbOutOpen: {}, onbDeclining: false };
+    subOpen: {}, focusSec: "", onb: null, onbPlan: "", onbOpen: {}, onbDraft: {}, onbAnswer: {}, onbScore: {}, onbErr: {}, onbVisit: null, onbRead: {}, onbCall: {}, onbCallErr: {}, onbKept: {}, onbOutOpen: {}, onbDeclining: false,
+    // Notifications (14 Dec 2026): the rows read, the Open / Closed / All pick, Kostya's pick of a person, the note forms open, by card ({mode,
+    // text}: one per card, so opening a second never takes the first one's text), QA notes typed and not saved, a line under a card, the
+    // cards being saved, and the card a #notices/<id> link marks
+    ntc: null, ntcSeg: "open", ntcPerson: "all", ntcForm: {}, ntcQa: {}, ntcSay: {}, ntcBusy: {}, ntcMark: "", ntcJump: false };
   const store = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
   // The Candidates sort is kept in the browser, like the role (23 Nov audit: it was lost on reload); a key the list doesn't know is ignored,
   // a name every object has too ("__proto__", "constructor": 23 Nov, second review, a stored "__proto__|-1" left Candidates blank for good)
   const SORT_KEYS = ["name", "applied", "agent", "conf", "your", "stage", "due"];
   { const s = (store.get("studio-candsort") || "").split("|"); if (SORT_KEYS.includes(s[0])) state.sort = { key: s[0], dir: s[1] === "-1" ? -1 : 1 }; }
   const setSort = (s) => { state.sort = s; store.set("studio-candsort", s.key ? `${s.key}|${s.dir}` : ""); };
+  // Notifications' Open / Closed / All is kept in the browser too; a value it doesn't know is ignored
+  { const s = store.get("studio-ntcseg"); if (["open", "closed", "all"].includes(s)) state.ntcSeg = s; }
   // Each history entry the app makes, or lands on, carries its place (n): Back lands on a lower one, Forward on a higher one, and a link in
   // the page or an address typed opens a new entry with none yet, which takes the place after the one it came from (follow). So a move the
   // person refuses (a record with something not saved kept open) is undone by going back to the entry they were on, never by adding one
@@ -173,18 +179,25 @@
   // tabs in a bar of ten). Read once per page, with the first bootstrap; until then, or when a read fails, the tab shows, as it did.
   // Kostya keeps both whatever the rows (23 Nov review: every outreach row is the archived TA search's, which no person sees, so the rule
   // alone took Templates from the one person who approves them).
-  const tabs = { week: true, outreach: true };
+  // Notifications (14 Dec 2026) show to Kostya, and to a login that has had at least one: read here, and found again by the count read
+  // (ntcCount) when the first one arrives later. Hidden until then: an older Worker has no such route (404: null).
+  const tabs = { week: true, outreach: true, notices: false };
   let tabsRead = null;
-  const readTabs = () => tabsRead || (tabsRead = Promise.all([api("docs", "GET", null, null).catch(() => null), api("outreach?limit=1", "GET", null, null).catch(() => null)])
-    .then(([docs, out]) => { if (Array.isArray(docs)) tabs.week = docs.some((d) => d.slug === "this-week"); if (Array.isArray(out)) tabs.outreach = out.length > 0; }));
-  const tabOk = (v) => v === "week" ? tabs.week : v === "outreach" || v === "templates" ? tabs.outreach || !!(state.boot && state.boot.admin) : v === "onboarding" ? !!((state.boot && state.boot.onboarding) || []).length : VIEWS.includes(v);
+  // the notifications a GET notices answered (a list; anything else is none)
+  const ntcRows = (r) => Array.isArray(r) ? r.filter((n) => n && typeof n === "object") : r && Array.isArray(r.notices) ? r.notices : [];
+  const readTabs = () => tabsRead || (tabsRead = Promise.all([api("docs", "GET", null, null).catch(() => null), api("outreach?limit=1", "GET", null, null).catch(() => null),
+    api("notices?status=all&limit=1", "GET", null, null).catch(() => null)])
+    .then(([docs, out, ntc]) => { if (Array.isArray(docs)) tabs.week = docs.some((d) => d.slug === "this-week"); if (Array.isArray(out)) tabs.outreach = out.length > 0;
+      if (ntcRows(ntc).length) tabs.notices = true; }));
+  const tabOk = (v) => v === "week" ? tabs.week : v === "outreach" || v === "templates" ? tabs.outreach || !!(state.boot && state.boot.admin) : v === "onboarding" ? !!((state.boot && state.boot.onboarding) || []).length
+    : v === "notices" ? !!state.boot && has("notices") && (isAdmin() || tabs.notices) : VIEWS.includes(v);
   // Where a login lands (a first visit, or a view it doesn't have: a saved or linked This week): its own onboarding plan while it has one,
   // else This week where it reads it (Kostya, the robots), else Candidates
   const home = () => ((state.boot && state.boot.onboarding) || []).some((p) => p.person_email === state.boot.who) ? "onboarding" : tabs.week ? "week" : "candidates";
   const showTabs = () => document.querySelectorAll("nav.views button[data-view]").forEach((b) => { if (b.dataset.view !== "onboarding") b.hidden = !tabOk(b.dataset.view); });
   async function loadBoot() {
     const [boot] = await Promise.all([api("bootstrap"), readTabs()]);
-    state.boot = boot; showTabs();
+    state.boot = boot; showTabs(); ntcCount();
     const who = $("#who"); who.textContent = whoName(state.boot.who); who.title = state.boot.who;
     if (!rolePicked) { rolePicked = true; state.roleFilter = startRole(); }
     // Onboarding shows only to the person a plan is for and to its managers: the Worker sends the plans this login may see
@@ -278,7 +291,7 @@
       (await Promise.all(missing.map((k) => typeof load[k] === "function" ? load[k]() : api(load[k])))).forEach((v, i) => { state[missing[i]] = v; });
     }
   }
-  const forget = () => { aheadGen++; fmtMemo = new Map(); state.boot = null; state.candidates = null; state.summary = null; state.resBy = {}; state.cards = null; state.outreach = null; state.templates = null; state.msgs = null; state.onb = null; state.onbKept = {}; state.decisions = null; state.screens = null; };
+  const forget = () => { aheadGen++; fmtMemo = new Map(); state.boot = null; state.candidates = null; state.summary = null; state.resBy = {}; state.cards = null; state.outreach = null; state.templates = null; state.msgs = null; state.onb = null; state.onbKept = {}; state.decisions = null; state.screens = null; state.ntc = null; };
 
   // ---------- shared candidate logic ----------
   const stageIdx = (s) => ORDER.indexOf(s || "");
@@ -359,6 +372,7 @@
     // leaving the Onboarding tab ends the visit: what was new then counts as seen, and the next visit lands on the plan whose day has come
     // (a link to a plan sets it again before this view opens)
     if (v !== "onboarding") { state.onbVisit = null; state.onbPlan = ""; state.onbKept = {}; state.onb = null; }
+    if (v !== "notices") state.ntcMark = "";  // the card a #notices/<id> link marked stays marked only while the view is open
     document.querySelectorAll("nav.views button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === v));
     showTab();
     return render();
@@ -382,6 +396,7 @@
       else if (state.view === "outreach") await renderOutreach(view);
       else if (state.view === "templates") await renderTemplates(view);
       else if (state.view === "activity") await renderActivity(view);
+      else if (state.view === "notices") await renderNotices(view);
       else if (state.view === "onboarding") await renderOnboarding(view);
       else if (state.view === "posts") await renderDocView(view, "posts");
     } catch (e) { if (!$("#notice").textContent) notice(String(e.message || e), true); view.innerHTML = ""; }
@@ -3602,6 +3617,202 @@
     draw();
   }
 
+  // ---------- notifications (14 Dec 2026) ----------
+  // Kostya, 14 Dec 2026: a "platform-driven flow so i don't need to follow yana on each step she makes". A robot finds what went off the
+  // norm in a person's search work and sends it here with its context (what happened, the norm and where it comes from, what to do, links);
+  // she marks it Done, or Not an issue with why. Kostya sees every notification and marks each Useful or Noise; the person never gets that
+  // QA (the Worker leaves its fields out of her rows, and the app draws no QA for her). The rules for what is sent: 07_Agents/studio/NOTICES.md.
+  // The tab's count is plain text in its label, as "Filters · n" (Kostya, 8 Dec: no new badge, pill, dot or colour).
+  const NTC_KIND = { "invite-time": "Invite time", unanswered: "No reply yet", "call-no-outcome": "Call without an outcome", rule: "Rule", "agreed-action": "Agreed on a call" };
+  const ntcKind = (k) => NTC_KIND[k] || String(k || "").replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  // Times in São Paulo time, the searches' convention ("Mon 14 Dec, 13:40"). A due with no zone is that day and time as written; a day alone
+  // is a calendar day, read at local noon as fmt does.
+  const SP_TIME = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const WD_DAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  const spTime = (iso) => { const d = new Date(iso || ""); return iso && !isNaN(d) ? SP_TIME.format(d) : String(iso || ""); };
+  const ntcDue = (v) => { const s = String(v || "").trim(), m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?)?$/.exec(s);
+    return !s ? "" : m ? WD_DAY.format(new Date(m[1] + "T12:00:00")) + (m[2] ? ", " + m[2] : "") : spTime(s); };
+  // The Worker's orders: open ones urgent first, then newest; closed ones and All by when they were closed (or sent), newest first
+  const ntcAt = (n) => n.status_at || n.created_at || "";
+  // (the newest id first between two of the same time, as the Worker does: a robot's batch shares one)
+  const ntcIdDesc = (a, b) => (Number(b.id) || 0) - (Number(a.id) || 0);
+  const ntcOpenFirst = (a, b) => ((b.severity === "urgent") - (a.severity === "urgent")) || String(b.created_at || "").localeCompare(String(a.created_at || "")) || ntcIdDesc(a, b);
+  const ntcNewest = (a, b) => String(ntcAt(b)).localeCompare(String(ntcAt(a))) || ntcIdDesc(a, b);
+  const ntcName = (n) => (n.person_name || whoName(n.person)).split(" ")[0];
+  const andList = (l) => l.length > 1 ? l.slice(0, -1).join(", ") + " and " + l[l.length - 1] : l[0] || "";
+  // The tab's label: "Notifications · 3" while this login sees open ones. A login whose tab was hidden (none when the page loaded) gets it
+  // with the first one.
+  function ntcLabel(n) {
+    const b = document.querySelector('nav.views button[data-view="notices"]'); if (!b) return;
+    if (n > 0 && !tabs.notices) { tabs.notices = true; showTabs(); }
+    b.textContent = n > 0 ? `Notifications · ${n}` : "Notifications";
+  }
+  // The count, read quietly with each bootstrap: the first load, every change the minute's poll sees (forget), and after a save. The view
+  // counts its own rows instead.
+  function ntcCount() {
+    if (!state.boot || !has("notices") || state.view === "notices") return;
+    quietGet("notices?status=open&limit=500", null).then((r) => ntcLabel(ntcRows(r).filter((n) => n.status === "open").length)).catch(() => {});
+  }
+  // The body: plain text with its line breaks; a line that starts with "> " is a quote, in the style of the quotes in Claude's read; a web
+  // address in it is a link. Everything is escaped first (linkify).
+  function ntcBody(t) {
+    const blocks = [];
+    String(t || "").replace(/\r\n?/g, "\n").split("\n").forEach((l) => {
+      const quote = /^>( |$)/.test(l), line = quote ? l.replace(/^> ?/, "") : l, last = blocks[blocks.length - 1];
+      if (last && last.quote === quote) last.lines.push(line); else blocks.push({ quote, lines: [line] });
+    });
+    return blocks.map((b) => { const text = b.lines.join("\n").replace(/^\n+|\n+$/g, "");
+      return !text ? "" : b.quote ? `<blockquote>${linkify(text)}</blockquote>` : `<p>${linkify(text)}</p>`; }).join("");
+  }
+  // The links as chips: a record opens over the view (as a Screening card's name does), a document over the view, another in-app link (#…)
+  // goes through follow, a web address opens in a new tab; anything else is left out. The record the notification is about gets a chip of
+  // its own when the robot sent none.
+  function ntcLinks(n) {
+    const list = Array.isArray(n.links) ? n.links.filter((l) => l && typeof l.url === "string" && l.url.trim()) : [];
+    const recOf = (u) => { const m = /^#candidates\/([^/?#]+)$/.exec(u); if (!m) return ""; try { return decodeURIComponent(m[1]); } catch (e) { return ""; } };
+    const chip = (l) => { const u = l.url.trim(), label = String(l.label || u).trim() || u, rec = recOf(u);
+      if (rec) return `<a class="chip link" href="#candidates/${h(encodeURIComponent(rec))}" data-ntcrec="${h(rec)}">${h(label)}</a>`;
+      if (/^#doc\/./.test(u)) return `<a class="chip link" href="${h(u)}" data-doc="${h(u.slice(5))}">${h(label)}</a>`;
+      if (/^#[a-z]/i.test(u)) return `<a class="chip link" href="${h(u)}">${h(label)}</a>`;
+      if (/^https?:\/\//i.test(u)) return `<a class="chip link" href="${h(u)}" target="_blank" rel="noopener" title="${h(u)}">${h(label)} ↗</a>`;
+      return ""; };
+    const chips = list.map(chip).filter(Boolean);
+    if (n.candidate_id && n.candidate_name && !list.some((l) => recOf(l.url.trim()) === n.candidate_id))
+      chips.unshift(chip({ url: "#candidates/" + encodeURIComponent(n.candidate_id), label: `${n.candidate_name} · ${n.candidate_id}` }));
+    return chips.length ? `<div class="chips">${chips.join("")}</div>` : "";
+  }
+  // One notification as a card. many: Kostya's list holds more than one person's, so each card says whose it is.
+  function ntcCard(n, many) {
+    const id = String(n.id), admin = isAdmin(), can = admin || loginOf(n.person) === loginOf(state.boot.who), open = n.status === "open";
+    const eye = [many ? h("To " + ntcName(n)) : "", h(ntcKind(n.kind)), n.severity === "urgent" ? '<span class="wsflag dnsflag">urgent</span>' : "",
+      n.created_at ? h(spTime(n.created_at)) : "", n.due ? h("by " + ntcDue(n.due)) : ""].filter(Boolean).join(" · ");
+    const f = state.ntcForm[id] || null, say = state.ntcSay[id], busy = !!state.ntcBusy[id];
+    // Done saves at once; Not an issue needs its why (Save stays off while the note is empty); Done with a note takes an optional one
+    const form = f ? `<form class="ntcnote" data-ntcform="${h(id)}" data-mode="${h(f.mode)}"${f.text ? ' data-dirty="1"' : ""}>
+        <input name="note" maxlength="2000" autocomplete="off" value="${h(f.text)}" placeholder="${f.mode === "dismissed" ? "Why it isn't an issue: the robot learns from it" : "What you did (optional)"}" aria-label="${f.mode === "dismissed" ? "Why it isn't an issue" : "A note on what you did"}">
+        <button type="submit" class="btn small"${busy || (f.mode === "dismissed" && !f.text.trim()) ? " disabled" : ""}>${f.mode === "dismissed" ? "Save" : "Done"}</button>
+        <button type="button" class="linkbtn small" data-ntccancel>Cancel</button></form>` : "";
+    const word = { done: "Done", dismissed: "Not an issue", resolved: "Resolved by the robot" }[n.status] || n.status;
+    const by = n.status === "resolved" ? "" : (n.status_by_name || whoName(n.status_by) || "").split(" ")[0];
+    const closedLine = [word, [by, n.status_at ? spTime(n.status_at) : ""].filter(Boolean).join(", "), n.status_note || ""].filter(Boolean).join(" · ");
+    const acts = !can ? (open ? "" : `<div class="ntcstat"><span>${h(closedLine)}</span></div>`)
+      : open ? `<div class="ntcact">${form || `<button type="button" class="btn small" data-ntcset="done"${busy ? " disabled" : ""}>Done</button><button type="button" class="btn ghost small" data-ntcnote="dismissed"${busy ? " disabled" : ""}>Not an issue</button><button type="button" class="linkbtn small" data-ntcnote="done"${busy ? " disabled" : ""}>Done with a note</button>`}</div>`
+      : `<div class="ntcstat"><span>${h(closedLine)}</span><button type="button" class="btn ghost small" data-ntcset="open"${busy ? " disabled" : ""}>Reopen</button></div>`;
+    // Kostya's QA, his alone: Useful or Noise (a click saves, a click on the one picked clears it) and a note saved on Enter or on leaving it
+    const qaNote = state.ntcQa[id] != null ? state.ntcQa[id] : n.qa_note || "";
+    const qa = admin ? `<form class="ntcqa" data-ntcqa="${h(id)}"${state.ntcQa[id] != null ? ' data-dirty="1"' : ""}><span class="lbl">QA</span>${seg("ntcqa", [["useful", "Useful"], ["noise", "Noise"]], n.qa || "")}
+        <input name="qa_note" maxlength="2000" autocomplete="off" value="${h(qaNote)}" placeholder="${n.qa === "noise" ? "Why it is noise: the robot reads it" : "A note for the robot"}" aria-label="Your note on this notification, for the robot">
+        <span class="cmeta">${n.qa || n.qa_note ? h([n.qa_by ? firstName(n.qa_by) : "", n.qa_at ? spTime(n.qa_at) : ""].filter(Boolean).join(", ")) : "Not reviewed yet"}</span></form>` : "";
+    return `<article class="card ntc${state.ntcMark === id ? " lastopen" : ""}" data-ntc="${h(id)}"><div class="eyebrow ntceye">${eye}</div>
+      <h3>${h(n.title)}</h3>${n.body ? `<div class="ntcbody">${ntcBody(n.body)}</div>` : ""}${ntcLinks(n)}${acts}
+      ${say ? `<span class="saved ${say.bad ? "bad" : "warn"}">${h(say.t)}</span>` : ""}${qa}</article>`;
+  }
+  async function renderNotices(view) {
+    if (!state.ntc) {
+      // open and closed read apart, each up to the Worker's 500, so a long closed history never pushes an open one out
+      const [o, c] = await Promise.all([api("notices?status=open&limit=500", "GET", null, []), api("notices?status=closed&limit=500", "GET", null, [])]);
+      const by = new Map(); ntcRows(o).concat(ntcRows(c)).forEach((n) => by.set(String(n.id), n));
+      state.ntc = [...by.values()];
+    }
+    drawNotices(view);
+  }
+  function drawNotices(view) {
+    if (!state.boot) return;  // dropped by a save or the refresh this moment: the render that follows draws it
+    const rows = state.ntc || [], admin = isAdmin(), persons = [...new Set(rows.map((n) => loginOf(n.person)))];
+    if (state.ntcPerson !== "all" && !persons.includes(state.ntcPerson)) state.ntcPerson = "all";
+    // a #notices/<id> link, once: its card shown, with All picked when Open or Closed (or another person) would hide it
+    if (state.ntcJump) {
+      state.ntcJump = false;
+      const n = rows.find((x) => String(x.id) === state.ntcMark);
+      if (!n) { notice(`There's no notification ${state.ntcMark} in your list.`, true); state.ntcMark = ""; }
+      else { if ((state.ntcSeg === "open") !== (n.status === "open") && state.ntcSeg !== "all") state.ntcSeg = "all";
+        if (state.ntcPerson !== "all" && loginOf(n.person) !== state.ntcPerson) state.ntcPerson = "all"; }
+    }
+    const mine = rows.filter((n) => state.ntcPerson === "all" || loginOf(n.person) === state.ntcPerson);
+    const open = mine.filter((n) => n.status === "open").sort(ntcOpenFirst), closed = mine.filter((n) => n.status !== "open").sort(ntcNewest);
+    const shown = state.ntcSeg === "open" ? open : state.ntcSeg === "closed" ? closed : mine.slice().sort(ntcNewest);
+    ntcLabel(rows.filter((n) => n.status === "open").length);
+    const nameOf = (p) => ntcName(rows.find((n) => loginOf(n.person) === p) || { person: p });
+    const sub = admin ? `${persons.length ? `Sent to ${andList(persons.map(nameOf))}. ` : ""}Useful or Noise on each: the robot reads your notes.`
+      : "What went off the norm in your searches, with what to do. Mark Done once it's fixed, or Not an issue with why.";
+    const empty = admin && !rows.length ? "No notifications sent yet." : state.ntcSeg === "open" ? "No open notifications." : state.ntcSeg === "closed" ? "Nothing closed yet." : "No notifications yet.";
+    const many = admin && persons.length > 1;
+    view.innerHTML = head("Notifications", h(sub), seg("ntcf", [["open", `Open · ${open.length}`], ["closed", `Closed · ${closed.length}`], ["all", "All"]], state.ntcSeg))
+      + (many ? `<div class="toolbar">${seg("ntcp", [["all", "Everyone"], ...persons.map((p) => [p, nameOf(p)])], state.ntcPerson)}</div>` : "")
+      + (shown.length ? `<div class="ntclist">${shown.map((n) => ntcCard(n, many)).join("")}</div>` : `<div class="card empty">${h(empty)}</div>`);
+    bindSeg(view, "ntcf", (v) => { state.ntcSeg = v; store.set("studio-ntcseg", v); drawNotices(view); });
+    bindSeg(view, "ntcp", (v) => { state.ntcPerson = v; drawNotices(view); });
+    const again = () => { if (state.view === "notices" && state.boot && state.ntc) drawNotices(view); };
+    view.querySelectorAll("article.ntc").forEach((card) => {
+      const id = card.dataset.ntc, n = rows.find((x) => String(x.id) === id); if (!n) return;
+      // Kostya's QA note, typed and not saved yet, goes with the next change the card sends (a status, or the review), in the same PATCH: the
+      // Worker checks both before it writes either. So a click on the card never waits on the note's own save, which turns its buttons off.
+      const withQa = (body) => { const t = state.ntcQa[id];
+        return admin && !("qa" in body) && t != null && t.trim() !== String(n.qa_note || "").trim() ? { ...body, qa: n.qa || "", qa_note: t.trim() } : body; };
+      card.querySelectorAll("[data-ntcset]").forEach((b) => b.addEventListener("click", () => ntcPatch(view, id, withQa({ status: b.dataset.ntcset }))));
+      card.querySelectorAll("[data-ntcnote]").forEach((b) => b.addEventListener("click", () => {
+        state.ntcForm[id] = { mode: b.dataset.ntcnote, text: "" }; again();
+        const i = view.querySelector(`form[data-ntcform="${CSS.escape(id)}"] input`); if (i) i.focus(); }));
+      const f = $("form[data-ntcform]", card);
+      if (f) {
+        const input = f.elements.note, save = $('button[type="submit"]', f);
+        // the page marks a form as edited on every keystroke, which holds the minute's redraw back (refresh); an emptied note is no edit
+        input.addEventListener("input", () => { if (state.ntcForm[id]) state.ntcForm[id].text = input.value;
+          if (f.dataset.mode === "dismissed") save.disabled = !input.value.trim() || !!state.ntcBusy[id];
+          if (!input.value) setTimeout(() => { delete f.dataset.dirty; }, 0); });
+        f.addEventListener("submit", (e) => { e.preventDefault(); const note = input.value.trim();
+          if (f.dataset.mode === "dismissed" && !note) { input.focus(); return; }
+          ntcPatch(view, id, withQa({ status: f.dataset.mode, note })); });
+        // Cancel closes this card's form only; a QA note typed meanwhile is saved now, as leaving it would have
+        $("[data-ntccancel]", f).addEventListener("click", () => { delete state.ntcForm[id]; const b = withQa({}); if ("qa" in b) ntcPatch(view, id, b); else again(); });
+      }
+      const q = $("form[data-ntcqa]", card);
+      if (q) {
+        const input = q.elements.qa_note, stored = String(n.qa_note || "").trim();
+        bindSeg(q, "ntcqa", (v) => ntcPatch(view, id, { qa: v === (n.qa || "") ? "" : v, qa_note: input.value.trim() }));
+        input.addEventListener("input", () => { state.ntcQa[id] = input.value;
+          if (input.value.trim() === stored) { delete state.ntcQa[id]; setTimeout(() => { delete q.dataset.dirty; }, 0); } });
+        // the note alone, with the verdict as it is (none picked is fine): on Enter, and when the focus leaves the card
+        const saveNote = () => { const b = withQa({}); if ("qa" in b && !state.ntcBusy[id]) ntcPatch(view, id, b); };
+        q.addEventListener("submit", (e) => { e.preventDefault(); saveNote(); });
+        // Safari, Firefox on a Mac and phones give a pressed button no focus, so where the focus went says nothing of a press on the card's
+        // own buttons. A press on one holds the note's save back, and its click sends the note (withQa). Released with no click (the pointer
+        // slid off), the note is saved a second later.
+        let pressed = false;
+        card.addEventListener("pointerdown", (e) => {
+          if (!(e.target.closest && e.target.closest("button"))) return;
+          pressed = true;
+          const off = () => { document.removeEventListener("pointerup", off, true); document.removeEventListener("pointercancel", off, true);
+            setTimeout(() => { pressed = false; if (input.isConnected && document.activeElement !== input) saveNote(); }, 1000); };
+          document.addEventListener("pointerup", off, true); document.addEventListener("pointercancel", off, true);
+        });
+        // a move inside the card saves nothing (the next click there sends the note), nor does a redraw that took the field away
+        card.addEventListener("focusout", (e) => { if (!input.isConnected || pressed || (e.relatedTarget && card.contains(e.relatedTarget))) return; saveNote(); });
+      }
+      card.querySelectorAll("a[data-ntcrec]").forEach((a) => a.addEventListener("click", (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openCandidate(a.dataset.ntcrec); }));
+      card.querySelectorAll("a[data-doc]").forEach((a) => a.addEventListener("click", (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); openDoc(a.dataset.doc); }));
+    });
+  }
+  // A change from the card (status, or Kostya's QA): the row the Worker answers replaces the one shown, so the card moves to Closed (or back
+  // to Open) and the tab's count follows at once. The minute's refresh waits while it saves (busy). A refusal says why under the card.
+  async function ntcPatch(view, id, body) {
+    if (state.ntcBusy[id]) return;
+    state.ntcBusy[id] = true; delete state.ntcSay[id]; busy++;
+    view.querySelectorAll(`article.ntc[data-ntc="${CSS.escape(id)}"] button`).forEach((b) => { b.disabled = true; });
+    try {
+      const r = await api("notices/" + encodeURIComponent(id), "PATCH", body), row = r && r.id != null ? r : r && r.notice && r.notice.id != null ? r.notice : null;
+      const i = row && state.ntc ? state.ntc.findIndex((x) => String(x.id) === id) : -1;
+      if (i >= 0) state.ntc[i] = row; else state.ntc = null;  // not in the list read (or not answered as a row): read again
+      if ("status" in body) delete state.ntcForm[id];
+      if ("qa" in body) delete state.ntcQa[id];
+    } catch (e) { state.ntcSay[id] = { t: String((e && e.message) || e || "Not saved."), bad: true }; }
+    finally { delete state.ntcBusy[id]; busy--; }
+    if (state.view !== "notices" || !state.boot) return;
+    if (!state.ntc) await render(true); else drawNotices(view);
+  }
+  // The card a #notices/<id> link named, in view (follow, once the view is drawn)
+  function ntcShow() { const c = state.ntcMark && $(`#view article.ntc[data-ntc="${CSS.escape(state.ntcMark)}"]`); if (c) c.scrollIntoView({ block: "center" }); }
+
   // ---------- drawer and documents ----------
   function openDrawer(title, html) { $("#dtitle").textContent = title; $("#dbody").innerHTML = html; $("#drawer").hidden = false; $("#scrim").hidden = false; }
   function closeDrawer() { $("#drawer").hidden = true; $("#scrim").hidden = true; }
@@ -3635,8 +3846,9 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });
 
   // Links: #<view> opens a view, #candidates/<ID> opens that candidate's record on the Candidates view (the #talent posts link there),
-  // #doc/<slug> opens a document over the view the person was on (the onboarding tasks link there), and #onboarding/<plan>/<task> opens
-  // that task in the Onboarding tab (the Slack message about a comment or an answer links there).
+  // #doc/<slug> opens a document over the view the person was on (the onboarding tasks link there), #onboarding/<plan>/<task> opens
+  // that task in the Onboarding tab (the Slack message about a comment or an answer links there), and #notices/<id> opens Notifications
+  // at that notification, marked (14 Dec 2026).
   // A first visit opens the person's own onboarding plan while they have one, else This week where the login reads it, else Candidates
   // (home); so does a saved or linked view the login doesn't have (This week for anyone but Kostya and the robots, 23 Nov 2026).
   let followed = false;
@@ -3701,9 +3913,14 @@
     // Back or Forward onto an Onboarding entry: the plan it showed (drawOnboarding notes it on the entry), so Week 2 and week 1's task a link
     // opened from it are two entries Back goes between, though both read "#onboarding" (23 Nov, fourth review: that Back did nothing)
     else if (view === "onboarding" && !first && !id && st && typeof st.plan === "string" && st.plan) state.onbPlan = st.plan;
+    // #notices/<id> (the robots' Slack line and Studio's own links): that card, marked, the pick switched to All when it isn't in it (drawNotices).
+    // The list is read again first, so one sent since it was read is found (the minute's poll may not have seen it yet).
+    if (view === "notices" && v === "notices" && id) { state.ntcMark = id; state.ntcJump = true; state.ntc = null; }
     // the address names the view shown (a first visit, a tab this login doesn't have), so Back from the next view comes back to it
     if (v !== view && v !== "doc") histReplace(null, "#" + view);
     await setView(view, true);
+    // the card brought into view once the view is drawn (render puts the page back at the top first); the address goes back to the view's own
+    if (v === "notices" && id) { if (view === "notices") ntcShow(); histReplace(null, "#" + view); }
     if (v === "onboarding" && id) {  // the link has done its work (or this login has no such tab): the address goes back to the view's own
       if (view === "onboarding" && sub && state.onb && state.onb.plan.id === id && !openOnbTask($("#view"), sub)) notice(`There's no task ${sub} in this plan.`, true);
       histReplace(view === "onboarding" && state.onbPlan ? { plan: state.onbPlan } : null, "#" + view);
