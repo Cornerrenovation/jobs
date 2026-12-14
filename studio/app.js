@@ -44,7 +44,7 @@
     ["Screen call", ["screen booked", "screen done"]], ["First interview", ["interview booked", "interview done"]], ["Test assignment", ["work sample"]],
     ["Second interview", ["2nd interview booked", "2nd interview done"]], ["References", ["references"]], ["Offer", ["offer"]], ["Hired", ["hired"]]];
   const CALLS = ["", "Shortlist", "Hold", "Decline"];
-  const VIEWS = ["week", "checklists", "pipeline", "candidates", "screening", "calibration", "outreach", "templates", "activity", "notices", "onboarding", "posts"];
+  const VIEWS = ["week", "checklists", "pipeline", "candidates", "screening", "calibration", "outreach", "templates", "activity", "notices", "resources", "onboarding", "posts"];
   const CALL_RANK = { Shortlist: 0, Hold: 1, Decline: 2 }, CONF_RANK = { High: 0, Medium: 1, Low: 2 };
   // Each person's screening rows of a candidate (19 Nov, "calls"): the open record's own read (freshest), else the lists' (need "screens"),
   // else null (not read here: the record's one call stands in).
@@ -181,16 +181,20 @@
   // alone took Templates from the one person who approves them).
   // Notifications (14 Dec 2026) show to Kostya, and to a login that has had at least one: read here, and found again by the count read
   // (ntcCount) when the first one arrives later. Hidden until then: an older Worker has no such route (404: null).
-  const tabs = { week: true, outreach: true, notices: false };
+  // Resources (14 Dec 2026) shows where the documents' list has the page "resources": Kostya and Yana (the Worker leaves it out for anyone
+  // else). Hidden when the list can't be read.
+  const tabs = { week: true, outreach: true, notices: false, resources: false };
   let tabsRead = null;
   // the notifications a GET notices answered (a list; anything else is none)
   const ntcRows = (r) => Array.isArray(r) ? r.filter((n) => n && typeof n === "object") : r && Array.isArray(r.notices) ? r.notices : [];
   const readTabs = () => tabsRead || (tabsRead = Promise.all([api("docs", "GET", null, null).catch(() => null), api("outreach?limit=1", "GET", null, null).catch(() => null),
     api("notices?status=all&limit=1", "GET", null, null).catch(() => null)])
-    .then(([docs, out, ntc]) => { if (Array.isArray(docs)) tabs.week = docs.some((d) => d.slug === "this-week"); if (Array.isArray(out)) tabs.outreach = out.length > 0;
+    .then(([docs, out, ntc]) => { if (Array.isArray(docs)) { tabs.week = docs.some((d) => d.slug === "this-week"); tabs.resources = docs.some((d) => d.slug === "resources"); }
+      if (Array.isArray(out)) tabs.outreach = out.length > 0;
       if (ntcRows(ntc).length) tabs.notices = true; }));
   const tabOk = (v) => v === "week" ? tabs.week : v === "outreach" || v === "templates" ? tabs.outreach || !!(state.boot && state.boot.admin) : v === "onboarding" ? !!((state.boot && state.boot.onboarding) || []).length
-    : v === "notices" ? !!state.boot && has("notices") && (isAdmin() || tabs.notices) : VIEWS.includes(v);
+    : v === "notices" ? !!state.boot && has("notices") && (isAdmin() || tabs.notices)
+    : v === "resources" ? !!state.boot && has("resources") && tabs.resources : VIEWS.includes(v);
   // Where a login lands (a first visit, or a view it doesn't have: a saved or linked This week): its own onboarding plan while it has one,
   // else This week where it reads it (Kostya, the robots), else Candidates
   const home = () => ((state.boot && state.boot.onboarding) || []).some((p) => p.person_email === state.boot.who) ? "onboarding" : tabs.week ? "week" : "candidates";
@@ -397,6 +401,7 @@
       else if (state.view === "templates") await renderTemplates(view);
       else if (state.view === "activity") await renderActivity(view);
       else if (state.view === "notices") await renderNotices(view);
+      else if (state.view === "resources") await renderResources(view);
       else if (state.view === "onboarding") await renderOnboarding(view);
       else if (state.view === "posts") await renderDocView(view, "posts");
     } catch (e) { if (!$("#notice").textContent) notice(String(e.message || e), true); view.innerHTML = ""; }
@@ -3813,6 +3818,33 @@
   // The card a #notices/<id> link named, in view (follow, once the view is drawn)
   function ntcShow() { const c = state.ntcMark && $(`#view article.ntc[data-ntc="${CSS.escape(state.ntcMark)}"]`); if (c) c.scrollIntoView({ block: "center" }); }
 
+  // ---------- resources (14 Dec 2026) ----------
+  // Kostya, 14 Dec 2026: a tab "called Resources", with "a first card that includes the recordings and quick overview on each case", and the
+  // PM profile there too. It is for Kostya and Yana. Its page is the document "resources" (04_HR/recruiter-hire/resources/resources.md, synced
+  // by docs-sync), and its "res-" documents are client conversations: the Worker gives them to no other person (RESOURCE_READERS).
+  // A web address in a document opens in a new tab, so a Fathom recording never replaces Studio in its tab. A #doc/<slug> link is left as it
+  // is: the address opens it over the view (follow). Nothing else in the document's HTML changes.
+  const newTabLinks = (el) => el.querySelectorAll("a[href]").forEach((a) => {
+    if (/^https?:\/\//i.test(a.getAttribute("href").trim())) { a.target = "_blank"; a.relList.add("noopener"); } });
+  async function renderResources(view) {
+    const d = await api("docs/resources", "GET", null, null);
+    // not this login's page, or not synced yet: never an error. The tab goes, and the login lands on its home view, as This week does.
+    if (!d) { tabs.resources = false; showTabs(); const v = home(); histReplace(null, "#" + v); return setView(v, true); }
+    // The page split at each top-level <h2>: each h2 and what follows it is a card, with the h2 as its title (an h3 in it is a case). What
+    // comes before the first h2 sits above the cards.
+    const t = document.createElement("template"), intro = document.createElement("div"), cards = [];
+    t.innerHTML = d.html || "";
+    [...t.content.childNodes].forEach((n) => {
+      if (n.nodeName === "H2") { const c = document.createElement("article"); c.className = "card res"; cards.push(c); }
+      (cards.length ? cards[cards.length - 1] : intro).appendChild(n);
+    });
+    view.innerHTML = head("Resources", h("Material to prepare your calls and tests: real cases and profiles."));
+    if (intro.textContent.trim() || intro.children.length) { intro.className = "resintro"; view.appendChild(intro); }
+    if (cards.length) { const list = document.createElement("div"); list.className = "reslist"; cards.forEach((c) => list.appendChild(c)); view.appendChild(list); }
+    else if (!intro.parentNode) view.insertAdjacentHTML("beforeend", `<div class="card empty">Nothing here yet.</div>`);
+    newTabLinks(view);
+  }
+
   // ---------- drawer and documents ----------
   function openDrawer(title, html) { $("#dtitle").textContent = title; $("#dbody").innerHTML = html; $("#drawer").hidden = false; $("#scrim").hidden = false; }
   function closeDrawer() { $("#drawer").hidden = true; $("#scrim").hidden = true; }
@@ -3822,6 +3854,7 @@
     const dlg = $("#docview");
     if (!d) { if (dlg.open) dlg.close(); notice(`The document "${slug}" isn't in Studio yet.`, true); return; }
     $("#doctitle").textContent = d.title || slug; $("#docpath").textContent = d.path || ""; $("#docbody").innerHTML = d.html || "<p>Not found.</p>"; $("#docbody").scrollTop = 0;
+    newTabLinks($("#docbody"));  // a web address (a transcript's "Watch on Fathom") opens in a new tab, never in Studio's (14 Dec 2026)
     dlg.showModal ? dlg.showModal() : dlg.setAttribute("open", "");
     // a prompt to copy (a ```prompt block: the reader text) shows its first lines and "Show more" (Kostya, 22 Nov: "should be concealed,
     // with Show more"); other code boxes stay open. Folding back keeps the box in view (review, 22 Nov). Copy, beside it, takes the whole
