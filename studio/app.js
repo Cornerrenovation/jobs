@@ -196,7 +196,12 @@
   // Screening (no "Mark as sent" since Yana started on 16 Nov: she logs messages on the record), Outreach and Templates (the archived TA
   // search's only). Hidden for every login, their code and data kept; a link to one goes to the login's home. Calibration is Kostya's
   // check of the recruiter's calls against Claude's read, so his alone (and the robots').
-  const ARCHIVED_VIEWS = ["week", "screening", "outreach", "templates"];
+  // Checklists too, the same day (Kostya: "it seems actually more like a playbook with steps to follow"): its 15 steps are the same for every
+  // search and nobody ticked them, so they are the playbook in Resources > How a search runs, and an old #checklists link opens it there
+  // (follow). New search, Edit search and Re-contact first went with the tab: every search so far was made and changed by Claude on Kostya's
+  // word (studio.py role-state, role-set, rediscover). renderChecklists, roleForm and poolPanel are kept; taking "checklists" out of this list
+  // brings them back. Posts was reached only from This week and Checklists.
+  const ARCHIVED_VIEWS = ["week", "screening", "outreach", "templates", "checklists", "posts"];
   const tabOk = (v) => ARCHIVED_VIEWS.includes(v) ? false : v === "calibration" ? !!state.boot && isBoss()
     : v === "onboarding" ? !!((state.boot && state.boot.onboarding) || []).length
     : v === "notices" ? !!state.boot && has("notices") && (isAdmin() || tabs.notices)
@@ -3883,11 +3888,21 @@
   // (04_HR/recruiter-hire/resources/resources.md); a page without one is drawn as before, one card per h2 (resLegacy).
   const resLink = (...p) => "#" + ["resources", ...p].map(encodeURIComponent).join("/");
   const resDoc = (slug) => "#doc/" + encodeURIComponent(slug);
+  // The search playbook (Kostya, 14 Dec 2026, on Checklists: "it seems actually more like a playbook with steps to follow"): a collection with
+  // "steps": "studio" has no rows of its own. Its rows are Studio's steps, as every login's bootstrap carries them (steps_sync.py writes them
+  // from checklist_steps.json, the sourcing skill), so there is one source; a step opens what it means and each search's documents for it.
+  const isPlay = (c) => !!c && c.steps === "studio";
+  const playSteps = () => ((state.boot && state.boot.steps) || []).slice().sort((a, b) => (a.sort || 0) - (b.sort || 0));
+  // only the link kinds a step carries (a Studio document, a claude.ai artifact, a view, an http(s) page); anything else is no link, since
+  // every login can set a step's links and this page opens them in Studio's own tab (review, 14 Dec: a javascript: target would run here)
+  const stepHref = (raw) => { const t = String(raw || "").trim();
+    return /^doc:[\w-]+$/.test(t) ? resDoc(t.slice(4)) : /^art:[\w-]+$/.test(t) ? "https://claude.ai/artifact/" + t.slice(4)
+      : /^#[a-z][a-z0-9/_-]*$/i.test(t) ? t : /^https?:\/\/[^\s/]/i.test(t) ? t : ""; };
   const resHome = (cols) => head("Resources") + `<div class="resgrid">${cols.map((c) => {
-    const cases = Array.isArray(c.items), n = cases ? c.items.length : 0;
-    const href = cases ? resLink(c.id) : c.doc ? resDoc(c.doc) : "";
+    const play = isPlay(c), cases = !play && Array.isArray(c.items), n = play ? playSteps().length : cases ? c.items.length : 0;
+    const href = play ? (n ? resLink(c.id) : "") : cases ? resLink(c.id) : c.doc ? resDoc(c.doc) : "";
     if (!href) return "";
-    return `<a class="card restile" href="${h(href)}"><span class="eyebrow">${h(c.kind || (n === 1 ? "1 case" : `${n} cases`))}</span>` +
+    return `<a class="card restile" href="${h(href)}"><span class="eyebrow">${h(c.kind || (play ? `${n} steps` : n === 1 ? "1 case" : `${n} cases`))}</span>` +
       `<h3>${h(c.title)}</h3>${c.line ? `<p class="muted">${h(c.line)}</p>` : ""}</a>`;
   }).join("")}</div>`;
   const resCollection = (c) => `<p class="crumbs"><a href="${h(resLink())}">Resources</a></p>` + head(c.title, c.line ? h(c.line) : "") +
@@ -3903,6 +3918,24 @@
     `<section class="card"><h3>Calls</h3><div class="tablewrap resrows"><table class="restable calls"><thead><tr><th>Call</th><th>Date</th><th>Recording</th><th>Transcript</th></tr></thead><tbody>${
     (i.calls || []).map((x) => `<tr><td>${h(x.name)}</td><td>${h(x.date)}</td><td>${/^https:\/\//.test(x.watch || "") ? `<a href="${h(x.watch)}">Watch</a>` : '<span class="muted">None</span>'}` +
       `${x.note ? `<span class="muted"> · ${h(x.note)}</span>` : ""}</td><td>${x.transcript ? `<a href="${h(resDoc(x.transcript))}">Read</a>` : ""}</td></tr>`).join("")}</tbody></table></div></section></div>`;
+  // the playbook's rows: each step and when it comes, nothing more (the step's text is one screen further in)
+  const resPlaybook = (c) => `<p class="crumbs"><a href="${h(resLink())}">Resources</a></p>` + head(c.title, c.line ? h(c.line) : "") +
+    `<div class="tablewrap resrows"><table class="restable"><thead><tr><th>Step</th><th>When</th></tr></thead><tbody>${
+    playSteps().map((s) => { const to = resLink(c.id, s.id);
+      return `<tr class="clickable" data-href="${h(to)}"><td><a class="name" href="${h(to)}">${h(s.title)}</a></td><td>${h(s.phase_title)}</td></tr>`; }).join("")}</tbody></table></div>` +
+    (c.note ? `<p class="muted resnote">${h(c.note)}</p>` : "");
+  // one step: what it means, then each open search's documents and note for it (only where a search has any)
+  const resStep = (c, s) => {
+    const per = ((state.boot && state.boot.role_steps) || []).filter((rs) => rs.step_id === s.id && openRoles().some((r) => r.id === rs.role_id)).map((rs) => {
+      let links = []; try { links = JSON.parse(rs.links || "[]"); } catch (e) { links = []; }
+      return { role: roleOf(rs.role_id), links: (Array.isArray(links) ? links : []).filter((l) => l && l.label && stepHref(l.target)), note: (rs.note || "").trim() };
+    }).filter((x) => x.role && (x.links.length || x.note));
+    return `<p class="crumbs"><a href="${h(resLink())}">Resources</a><span class="muted"> / </span><a href="${h(resLink(c.id))}">${h(c.title)}</a></p>` +
+      head(s.title, h(s.phase_title || "")) + `<div class="rescase"><section class="card"><h3>What it means</h3><p>${h(s.what)}</p></section>` +
+      (per.length ? `<section class="card"><h3>Per search</h3><div class="tablewrap resrows"><table class="restable calls"><thead><tr><th>Search</th><th>Documents</th><th>Note</th></tr></thead><tbody>${
+        per.map((x) => `<tr><td>${h(x.role.name || x.role.short || x.role.id)}</td><td>${x.links.length ? `<div class="chips">${x.links.map((l) => `<a class="chip link" href="${h(stepHref(l.target))}">${h(l.label)}</a>`).join("")}</div>` : ""}</td>` +
+          `<td>${x.note ? h(x.note) : ""}</td></tr>`).join("")}</tbody></table></div></section>` : "") + `</div>`;
+  };
   async function renderResources(view) {
     const d = await api("docs/resources", "GET", null, null);
     // not this login's page, or not synced yet: never an error. The tab goes, and the login lands on its home view, as This week does.
@@ -3914,11 +3947,11 @@
     try { data = code ? JSON.parse(code.textContent) : null; } catch (e) { data = null; }
     if (!data || !Array.isArray(data.collections)) return resLegacy(view, t);
     const [, cid, iid] = decodeURIComponent((location.hash || "").slice(1)).split("/");
-    const col = cid ? data.collections.find((c) => c.id === cid && Array.isArray(c.items)) : null;
-    const item = col && iid ? col.items.find((i) => i.id === iid) : null;
+    const col = cid ? data.collections.find((c) => c.id === cid && (isPlay(c) ? playSteps().length > 0 : Array.isArray(c.items))) : null;
+    const item = col && iid ? (isPlay(col) ? playSteps() : col.items).find((i) => i.id === iid) : null;
     // an address that names no collection or case: the tab's first screen, with the address put back to the tab's own
     if ((cid && !col) || (iid && !item)) { histReplace(null, col ? resLink(col.id) : resLink()); notice("That page isn't in Resources.", true); }
-    view.innerHTML = item ? resCase(col, item) : col ? resCollection(col) : resHome(data.collections);
+    view.innerHTML = item ? (isPlay(col) ? resStep(col, item) : resCase(col, item)) : col ? (isPlay(col) ? resPlaybook(col) : resCollection(col)) : resHome(data.collections);
     newTabLinks(view);
     // the whole row opens its case, not only the name (the name's link is what a keyboard reaches)
     view.querySelectorAll("tr.clickable[data-href]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = tr.dataset.href; }));
@@ -4033,7 +4066,10 @@
     let view = VIEWS.includes(v) ? v : VIEWS.includes(saved) ? saved : "";
     // the bootstrap and the tabs first (the view drawn next reads them anyway); a failed read is said by that view
     try { if (!state.boot) await loadBoot(); } catch (e) {}
-    if (state.boot && (!view || !tabOk(view))) view = home();
+    // An old Checklists link (Yana's 19 Nov task, a bookmark): the playbook in Resources where the login has Resources, else its home
+    const toPlaybook = !!state.boot && v === "checklists" && tabOk("resources");
+    if (toPlaybook) { view = "resources"; histReplace(null, resLink("playbook")); }
+    else if (state.boot && (!view || !tabOk(view))) view = home();
     else if (!view) view = "week";
     if (view === "onboarding" && v === "onboarding" && id) state.onbPlan = id;  // a plan this login doesn't have falls back to its own
     // Back or Forward onto an Onboarding entry: the plan it showed (drawOnboarding notes it on the entry), so Week 2 and week 1's task a link
@@ -4043,7 +4079,7 @@
     // The list is read again first, so one sent since it was read is found (the minute's poll may not have seen it yet).
     if (view === "notices" && v === "notices" && id) { state.ntcMark = id; state.ntcJump = true; state.ntc = null; }
     // the address names the view shown (a first visit, a tab this login doesn't have), so Back from the next view comes back to it
-    if (v !== view && v !== "doc") histReplace(null, "#" + view);
+    if (v !== view && v !== "doc" && !toPlaybook) histReplace(null, "#" + view);
     await setView(view, true);
     // the card brought into view once the view is drawn (render puts the page back at the top first); the address goes back to the view's own
     if (v === "notices" && id) { if (view === "notices") ntcShow(); histReplace(null, "#" + view); }
