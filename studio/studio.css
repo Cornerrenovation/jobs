@@ -72,8 +72,12 @@ header.top{position:sticky;top:0;z-index:5;background:var(--ink);color:var(--bg)
 .brand{display:flex;align-items:center;gap:10px;color:var(--bg);text-decoration:none;flex:none}
 .brand img{filter:invert(1);display:block}
 .brand span{font-family:var(--m);font-size:12px;letter-spacing:.1em;text-transform:uppercase;opacity:.8}
-nav.views{display:flex;gap:2px;overflow-x:auto;flex:1}
-nav.views button{font:500 13.5px/1 var(--f);color:var(--bg);opacity:.7;background:none;border:none;border-radius:7px;padding:9px 12px;cursor:pointer;white-space:nowrap}
+/* 14 Dec 2026 (Kostya, screenshot): with Notifications and Resources the views overflowed and a classic scrollbar (macOS "always show")
+   was drawn over the labels. The bar never shows a scrollbar: it scrolls by trackpad or wheel, the fades (fl, fr) show more past an edge,
+   and the views are tighter (10px sides, no gap between them). */
+nav.views{display:flex;gap:0;overflow-x:auto;flex:1;min-width:0;scrollbar-width:none;-ms-overflow-style:none}
+nav.views::-webkit-scrollbar{display:none;width:0;height:0}
+nav.views button{font:500 13.5px/1 var(--f);color:var(--bg);opacity:.7;background:none;border:none;border-radius:7px;padding:9px 10px;cursor:pointer;white-space:nowrap}
 nav.views button[aria-pressed="true"]{opacity:1;background:rgba(255,255,255,.12)}
 .who{display:flex;align-items:center;gap:12px;color:var(--bg);opacity:.85;flex:none}
 .signout{color:var(--bg);font-size:12.5px}
