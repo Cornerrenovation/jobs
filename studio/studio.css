@@ -1118,3 +1118,24 @@ button.dlater:hover .lbl{color:var(--ink)}
 .card.res code{font-family:var(--m);font-size:.9em;background:var(--code);padding:1px 5px;border-radius:4px}
 .card.res hr{width:100%;border:none;border-top:1px solid var(--line)}
 @media (max-width:600px){.card.res>h3{margin-top:10px}}
+
+/* Resources, second version (14 Dec 2026, Kostya: "the main screen should be light, minimum text, easy to navigate"): tiles on the first
+   screen, a collection's cases as rows, a case's few lines and its calls. Studio's own card, table, crumbs and eyebrow; no new markers. */
+.resgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px;margin-top:20px}
+a.card.restile{display:flex;flex-direction:column;gap:6px;text-decoration:none;color:inherit;min-height:118px}
+a.card.restile:hover{border-color:var(--ink)}
+.restile h3{font-size:18px}
+.restile p{margin:0;font-size:14px;line-height:1.45}
+.crumbs + .viewhead{margin-top:6px}
+.tablewrap.resrows{margin-top:18px}
+table.restable{min-width:640px}
+table.restable a.name{text-decoration:none}
+table.restable a.name:hover{text-decoration:underline}
+.resnote{font-size:12.5px;margin:10px 0 0}
+.rescase{display:flex;flex-direction:column;gap:14px;margin-top:20px}
+.rescase .card{display:flex;flex-direction:column;gap:10px;min-width:0}
+.rescase h3{font-size:16px}
+.rescase ul{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;max-width:72ch;line-height:1.5}
+.rescase p{margin:0}
+.rescase .tablewrap.resrows{margin-top:0}
+.rescase table.restable.calls{min-width:480px}

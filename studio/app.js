@@ -3826,19 +3826,64 @@
   // is: the address opens it over the view (follow). Nothing else in the document's HTML changes.
   const newTabLinks = (el) => el.querySelectorAll("a[href]").forEach((a) => {
     if (/^https?:\/\//i.test(a.getAttribute("href").trim())) { a.target = "_blank"; a.relList.add("noopener"); } });
+  // Second version (Kostya, 14 Dec 2026, on a screenshot of the first: "the main screen should be light, minimum text, easy to navigate. than
+  // when you want more details you go to next screens"). Three levels, the way a call library or a help centre is laid out:
+  //   #resources                      one tile per collection: a count, its title, one line
+  //   #resources/<collection>         its cases as rows (client, designer, LQS, proposal, calls recorded, what happened); a row opens its case
+  //   #resources/<collection>/<case>  what happened in a few lines, then the calls (Watch, Read); the full case is one link further
+  // A collection with a "doc" instead of cases opens that document. The page "resources" carries all of it as a ```json block
+  // (04_HR/recruiter-hire/resources/resources.md); a page without one is drawn as before, one card per h2 (resLegacy).
+  const resLink = (...p) => "#" + ["resources", ...p].map(encodeURIComponent).join("/");
+  const resDoc = (slug) => "#doc/" + encodeURIComponent(slug);
+  const resHome = (cols) => head("Resources") + `<div class="resgrid">${cols.map((c) => {
+    const cases = Array.isArray(c.items), n = cases ? c.items.length : 0;
+    const href = cases ? resLink(c.id) : c.doc ? resDoc(c.doc) : "";
+    if (!href) return "";
+    return `<a class="card restile" href="${h(href)}"><span class="eyebrow">${h(c.kind || (n === 1 ? "1 case" : `${n} cases`))}</span>` +
+      `<h3>${h(c.title)}</h3>${c.line ? `<p class="muted">${h(c.line)}</p>` : ""}</a>`;
+  }).join("")}</div>`;
+  const resCollection = (c) => `<p class="crumbs"><a href="${h(resLink())}">Resources</a></p>` + head(c.title, c.line ? h(c.line) : "") +
+    `<div class="tablewrap resrows"><table class="restable"><thead><tr><th>Client</th><th>Designer</th><th>LQS</th><th>Proposal</th><th>Recorded</th><th>What happened</th></tr></thead><tbody>${
+    c.items.map((i) => { const calls = Array.isArray(i.calls) ? i.calls : [], rec = calls.filter((x) => /^https:\/\//.test(x.watch || "")).length, to = resLink(c.id, i.id);
+      return `<tr class="clickable" data-href="${h(to)}"><td><a class="name" href="${h(to)}">${h(i.title)}</a></td><td>${h(i.designer)}</td><td>${h(i.lqs)}</td>` +
+        `<td>${h(i.proposal)}</td><td>${rec} of ${calls.length} calls</td><td>${h(i.outcome)}</td></tr>`; }).join("")}</tbody></table></div>` +
+    (c.note ? `<p class="muted resnote">${h(c.note)}</p>` : "");
+  const resCase = (c, i) => `<p class="crumbs"><a href="${h(resLink())}">Resources</a><span class="muted"> / </span><a href="${h(resLink(c.id))}">${h(c.title)}</a></p>` +
+    head(i.title, [i.designer, i.lqs != null && i.lqs !== "" ? "LQS " + i.lqs : "", i.proposal ? "Proposal " + i.proposal : ""].filter(Boolean).map(h).join(" · ")) +
+    `<div class="rescase"><section class="card"><h3>What happened</h3><ul>${(i.summary || []).map((x) => `<li>${h(x)}</li>`).join("")}</ul>` +
+    (i.full ? `<p><a href="${h(resDoc(i.full))}">The full case, and where it was likely lost</a></p>` : "") + `</section>` +
+    `<section class="card"><h3>Calls</h3><div class="tablewrap resrows"><table class="restable calls"><thead><tr><th>Call</th><th>Date</th><th>Recording</th><th>Transcript</th></tr></thead><tbody>${
+    (i.calls || []).map((x) => `<tr><td>${h(x.name)}</td><td>${h(x.date)}</td><td>${/^https:\/\//.test(x.watch || "") ? `<a href="${h(x.watch)}">Watch</a>` : '<span class="muted">None</span>'}` +
+      `${x.note ? `<span class="muted"> · ${h(x.note)}</span>` : ""}</td><td>${x.transcript ? `<a href="${h(resDoc(x.transcript))}">Read</a>` : ""}</td></tr>`).join("")}</tbody></table></div></section></div>`;
   async function renderResources(view) {
     const d = await api("docs/resources", "GET", null, null);
     // not this login's page, or not synced yet: never an error. The tab goes, and the login lands on its home view, as This week does.
     if (!d) { tabs.resources = false; showTabs(); const v = home(); histReplace(null, "#" + v); return setView(v, true); }
-    // The page split at each top-level <h2>: each h2 and what follows it is a card, with the h2 as its title (an h3 in it is a case). What
-    // comes before the first h2 sits above the cards.
-    const t = document.createElement("template"), intro = document.createElement("div"), cards = [];
+    const t = document.createElement("template");
     t.innerHTML = d.html || "";
+    const code = t.content.querySelector("pre > code.language-json");
+    let data = null;
+    try { data = code ? JSON.parse(code.textContent) : null; } catch (e) { data = null; }
+    if (!data || !Array.isArray(data.collections)) return resLegacy(view, t);
+    const [, cid, iid] = decodeURIComponent((location.hash || "").slice(1)).split("/");
+    const col = cid ? data.collections.find((c) => c.id === cid && Array.isArray(c.items)) : null;
+    const item = col && iid ? col.items.find((i) => i.id === iid) : null;
+    // an address that names no collection or case: the tab's first screen, with the address put back to the tab's own
+    if ((cid && !col) || (iid && !item)) { histReplace(null, col ? resLink(col.id) : resLink()); notice("That page isn't in Resources.", true); }
+    view.innerHTML = item ? resCase(col, item) : col ? resCollection(col) : resHome(data.collections);
+    newTabLinks(view);
+    // the whole row opens its case, not only the name (the name's link is what a keyboard reaches)
+    view.querySelectorAll("tr.clickable[data-href]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = tr.dataset.href; }));
+  }
+  // The first version (14 Dec 2026): the page split at each top-level <h2>, each h2 and what follows it a card, with the h2 as its title (an
+  // h3 in it is a case). What comes before the first h2 sits above the cards. Kept for a page without the json block.
+  function resLegacy(view, t) {
+    const intro = document.createElement("div"), cards = [];
     [...t.content.childNodes].forEach((n) => {
       if (n.nodeName === "H2") { const c = document.createElement("article"); c.className = "card res"; cards.push(c); }
       (cards.length ? cards[cards.length - 1] : intro).appendChild(n);
     });
-    view.innerHTML = head("Resources", h("Material to prepare your calls and tests: real cases and profiles."));
+    view.innerHTML = head("Resources");
     if (intro.textContent.trim() || intro.children.length) { intro.className = "resintro"; view.appendChild(intro); }
     if (cards.length) { const list = document.createElement("div"); list.className = "reslist"; cards.forEach((c) => list.appendChild(c)); view.appendChild(list); }
     else if (!intro.parentNode) view.insertAdjacentHTML("beforeend", `<div class="card empty">Nothing here yet.</div>`);
