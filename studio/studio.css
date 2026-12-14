@@ -1142,3 +1142,35 @@ table.restable a.name:hover{text-decoration:underline}
 /* Weekly numbers (Pipeline) and calibration week by week (14 Dec 2026): numbers on top of their small lines, headers may wrap */
 table.weekly td{vertical-align:top}
 table.weekly th{white-space:normal;min-width:64px;vertical-align:bottom}
+/* The candidate card's parts as tabs (Kostya, 14 Dec 2026: "now do the same for the Candidate card, same logic" as Resources): a row of
+   Studio's own segmented buttons over the main column, one part shown at a time. The sections keep their place in the page and only lose
+   their own header row while tabbed; the Decision panel stays beside every tab. On a narrow screen the panel comes after the part shown. */
+.reclayout:not(.solo){grid-template-rows:auto auto 1fr;grid-template-areas:"tabs side" "next side" "rest side"}
+.rectabs{grid-area:tabs;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:12px}
+.rectabs .reclater{padding:0}
+.reclayout[data-tab]:not([data-tab="overview"])>.recnext{display:none}
+.reclayout[data-tab="overview"]>.recrest{display:none}
+.reclayout[data-tab]>.recrest>details.rsec:not(.on){display:none}
+.reclayout[data-tab]>.recrest>details.rsec>summary{display:none}
+@media (max-width:900px){.reclayout:not(.solo){grid-template-rows:none;grid-template-areas:"tabs" "next" "rest" "side"}.reclayout:not(.solo)>.recrest{margin-bottom:12px}}
+/* the Overview: what decides now, then one line per part, each opening its tab (the Resources rows) */
+.ovrows{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:12px;min-width:0}
+.ovrow{display:flex;align-items:baseline;gap:12px;width:100%;text-align:left;background:none;border:none;border-top:1px solid var(--line);padding:12px 16px;min-height:48px;font:inherit;color:inherit;cursor:pointer}
+.ovrow:first-child{border-top:none;border-radius:11px 11px 0 0}
+.ovrow:last-child{border-radius:0 0 11px 11px}
+.ovrow:only-child{border-radius:11px}
+.ovrow:hover{background:var(--white)}
+.ovrow .rsec-s{white-space:nowrap}
+.ovcard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.ovcard .scr dl.qa dd{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+@media (max-width:720px){.ovrow{flex-wrap:wrap;row-gap:2px}.ovrow .rsec-s{flex-basis:100%;white-space:normal}}
+/* Notes folded to one line in the Decision panel (14 Dec 2026): the word, then the start of the notes, cut to the line */
+.recside .notesfold>summary{justify-content:flex-start;gap:8px;min-width:0}
+.recside .notesfold>summary>span:first-child{flex:none}
+.recside .notesfold .notesprev{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.recside .notesfold>summary::after{margin-left:auto}
+/* a card past screening: the prep and the scores so far, one line per stage */
+.ovcard .lbl{display:block;margin-bottom:6px}
+.ovscores{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.ovscores .ovst{font-weight:600;color:var(--ink);margin-right:6px}
+.ovprep p{margin:0 0 8px;font-size:14px;line-height:1.5}

@@ -855,10 +855,14 @@
   // The files a candidate sent, which the readers save to hello@'s Drive (25 Nov, Kostya: "a link is on applicant card next to
   // application, in this case it's portfolio"): one link a kind, to the file when there is one, else to the candidate's Drive folder
   const sentFilesOf = (c) => { try { const v = JSON.parse(c.files || "[]"); return Array.isArray(v) ? v.filter((f) => f && /^https:\/\//.test(f.url || "")) : []; } catch (e) { return []; } };
+  // A call's recording (kind "Recording", 14 Dec 2026: Kostya wanted the recordings on the card of a candidate he meets next) is a link of its
+  // own, named for its call ("Intro call, Fri 27 Nov"), after the others
   const sentFileLinks = (c) => { const by = {}; sentFilesOf(c).forEach((f) => { const k = f.kind || "Portfolio"; (by[k] = by[k] || []).push(f); });
-    return Object.keys(by).sort((a, b) => ["Portfolio", "CV", "Other"].indexOf(a) - ["Portfolio", "CV", "Other"].indexOf(b)).map((k) => {
+    const order = ["Portfolio", "CV", "Other", "Recording"], recs = (by.Recording || []).map((f) => `<a class="chip link" href="${h(f.url)}" target="_blank" rel="noopener" title="Recording">${h(f.name || "Recording")} ↗</a>`);
+    delete by.Recording;
+    return Object.keys(by).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((k) => {
       const l = by[k], one = l.length === 1, href = one ? l[0].url : (l.find((f) => /^https:\/\//.test(f.folder || "")) || {}).folder || l[0].url;
-      return `<a class="chip link" href="${h(href)}" target="_blank" rel="noopener" title="${h(l.map((f) => f.name).join(", "))}">${h(k === "Other" ? "Files" : k)}${one ? "" : ` · ${l.length}`} ↗</a>`; }); };
+      return `<a class="chip link" href="${h(href)}" target="_blank" rel="noopener" title="${h(l.map((f) => f.name).join(", "))}">${h(k === "Other" ? "Files" : k)}${one ? "" : ` · ${l.length}`} ↗</a>`; }).concat(recs); };
   // Add a file they sent (3 Dec 2026, Kostya): the reader lists each file an applicant sent on LinkedIn (a file there opens only with the
   // recruiter's own LinkedIn sign-in, so no robot can save it), and she downloads it and chooses it here or drops it on the row. The browser
   // reads it and sends it to Studio, signed in as she is (POST files/<ID>/add); Studio saves it in hello@'s Drive and puts the link in
@@ -1053,6 +1057,44 @@
       <p class="muted small">Claude's reading of what she or he sent, against the scorecard, with the words it rests on. It informs the call; nobody is declined on it.</p>`;
   }
 
+  // Claude's read in short, for the Overview of a card still in screening (14 Dec 2026, light first): the call, its reason in four lines
+  // (Show more), only the knockouts that fail or are unclear, a count of the rest, the doubt to probe. The full read, every criterion with the
+  // words it rests on, is its own tab. A blind record shows what readBlock shows.
+  function readLight(c) {
+    const { res, defs, resultOf } = readModel(c);
+    if (blindNow(c) || (!c.agent_call && !res.length)) return readBlock(c);
+    const ko = defs.filter((d) => d.kind === "knockout"), plus = defs.filter((d) => d.kind === "plus");
+    const odd = ko.filter((d) => { const r = resultOf(d); return r && r.result !== "met"; }), met = (list) => list.filter((d) => (resultOf(d) || {}).result === "met").length;
+    const unchecked = (list) => { const k = list.filter((d) => !resultOf(d)).length; return k ? `, ${k} not checked` : ""; };
+    const counts = [ko.length ? `Knockouts: ${met(ko)} of ${ko.length} pass${unchecked(ko)}` : "", plus.length ? `markers ${met(plus)} of ${plus.length}${unchecked(plus)}` : ""].filter(Boolean).join(" · ");
+    return `<div class="readhead"><h3>Claude: ${h(c.agent_call || "no call yet")}${c.confidence ? ` <span class="muted">· ${h(c.confidence.toLowerCase())} confidence</span>` : ""}</h3></div>
+      ${c.why ? `<div class="clampbox"><p class="why clamp4">${h(c.why)}</p><button type="button" class="linkbtn" data-more aria-expanded="false">Show more</button></div>` : ""}
+      ${odd.length ? `<ul class="critlist">${odd.map((d) => { const [w, k] = kindOf(d, resultOf(d)); return `<li class="crow"><span class="pill ${k}">${h(w)}</span><div class="cbody"><span class="clabel">${h(d.label)}</span></div></li>`; }).join("")}</ul>` : ""}
+      ${counts ? `<p class="muted small">${h(counts)} · <button type="button" class="linkbtn" data-tabgo="read">every criterion and its words</button></p>` : ""}
+      ${c.doubt ? `<div class="kvline"><span class="lbl">Doubt to probe</span><span>${h(c.doubt)}</span></div>` : ""}`;
+  }
+  // The Overview of a card past screening (Kostya, 14 Dec 2026, on Maria Cecilia's card before her proposal: "bullshit first screen with
+  // zero relevance tied to the stage of the candidate"): after the Next call panel (the prep for the next step, the record's call sheet,
+  // which leads the Overview whenever there is one), the scores so far, stage by stage, each folded for a viewer who hasn't scored that stage
+  // (the blind rule of the cards themselves); the old screening read and its doubt stay in their tab. The CV, the files and the recordings
+  // are the header's links.
+  function ovLater(c) {
+    const cards = cardsFor(c.id).filter((k) => !k.hindsight), rub = rubricOf(c.role_id), me = state.boot.who;
+    const stages = rub ? rub.stages.filter(([st]) => cards.some((k) => k.stage === st)) : [...new Set(cards.map((k) => k.stage))].map((st) => [st, st]);
+    const known = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id));
+    const lines = stages.map(([st, label]) => { const ks = cards.filter((k) => k.stage === st), shown = known || ks.some((k) => k.scorer === me);
+      return `<li><span class="ovst">${h(label)}</span> ${shown ? ks.map((k) => `${h(scorerName(k.scorer))} ${k.weighted != null ? h(Number(k.weighted).toFixed(2)) : "–"}${k.decision ? ` · ${h(k.decision)}` : ""}`).join("; ")
+        : `<span class="muted">${ks.length} card${ks.length > 1 ? "s" : ""}, folded until you score this stage</span>`}</li>`; });
+    if (!lines.length) return "";
+    return `<section class="ovcard" id="ovlater"><div><span class="lbl">Scores so far</span><ul class="ovscores">${lines.join("")}</ul><button type="button" class="linkbtn" data-tabgo="cards">The scorecards</button></div></section>`;
+  }
+  // The first three screening answers, two lines each, for the same Overview; all of them, the CV and the files are in Application
+  function answersLight(c) {
+    const s = parseScreening(c.screening), qa = s.qa.slice(0, 3);
+    if (!qa.length) return "";
+    return `<div class="scr"><span class="lbl">Screening answers</span><dl class="qa">${qa.map(([q, a]) => `<dt>${h(q)}</dt><dd>${h(a)}</dd>`).join("")}</dl>
+      <button type="button" class="linkbtn" data-tabgo="app" style="align-self:flex-start">${s.qa.length > 3 ? `All ${s.qa.length} answers, the CV and files` : "The CV and files"}</button></div>`;
+  }
   // ---------- the candidate record (redesigned 5 Nov): a header that stays, the Next call panel and collapsible sections in the main column,
   // and the Decision panel on the right (under the Next call panel on a narrow screen) ----------
   // A section's open or closed state is remembered per section, across records (localStorage); a call sheet's groups stay as they were
@@ -1060,13 +1102,68 @@
   const secOpen = (name, dflt) => { const v = store.get("studio-sec-" + name); return v === "1" ? true : v === "0" ? false : dflt; };
   const section = (name, title, summary, body, dflt) => { const open = secOpen(name, dflt);
     return `<details class="rsec" id="sec-${name}" data-sec="${name}" data-state="${open ? 1 : 0}"${open ? " open" : ""}><summary><span class="rsec-t">${h(title)}</span><span class="rsec-s" data-secsum>${h(summary)}</span></summary><div class="rsec-b">${body}</div></details>`; };
-  const setSum = (name, text) => { const el = $(`#sec-${name} [data-secsum]`); if (el) el.textContent = text; };
-  // Opened by the app (a link from the Calibration view, the Work sample's "tab" button), not by the person: not remembered
+  const setSum = (name, text) => { const el = $(`#sec-${name} [data-secsum]`); if (el) el.textContent = text;
+    const row = $(`#ovrows [data-ovsum="${name}"]`); if (row) row.textContent = text; };
+  // Opened by the app (a link from the Calibration view, the Work sample's "tab" button, a #candidates/<ID>/<part> address), not by the
+  // person: not remembered. A part of the card is shown as its tab.
   function openSec(name, scroll) {
     const d = $("#sec-" + name); if (!d) return;
     if (!d.open) { d.dataset.state = "1"; d.open = true; }
+    const lay = d.closest(".reclayout");
+    if (lay && lay.querySelector(":scope > .rectabs")) { state.recTab = TABS.includes(name) && d.closest(".recrest") ? name : "overview"; applyTab(lay); }
     if (scroll) requestAnimationFrame(() => d.scrollIntoView({ block: "start" }));
   }
+  // ---------- the card's parts as tabs (Kostya, 14 Dec 2026: "now do the same for the Candidate card, same logic" as Resources, whose
+  // first screen is light and whose details are a screen further in) ----------
+  // The main column shows one part at a time. Overview first: on a screening card Claude's read in short with the first answers, on a card
+  // with a call sheet its Next call panel, and on every card one line per part (the Resources rows), each opening its tab. Then a tab per
+  // part that has something: Scorecards, Work sample, Messages, Application, Claude's read (in full), Earlier calls. The parts stay in the
+  // page, only hidden, so what is typed in one stays, the close guard sees it, and every binding and selector (#sec-<part>, #cform, .logform,
+  // #scform) works as before. The Decision panel stays beside every tab. A card opens on Overview; J and K keep the tab the next card has;
+  // the same card drawn again (a save, a message logged) keeps its tab; an address #candidates/<ID>/<part> opens that part.
+  // (Application last, the oldest information; Claude's screening read just before it: Kostya, 14 Dec 2026, on Maria Cecilia's card)
+  const TABS = ["cards", "ws", "msgs", "earlier", "read", "app"];
+  const tabName = (c, k, title) => k === "msgs" ? (msgsOf(c).length ? `Messages ${msgsOf(c).length}` : "Messages") : title;
+  function drawTabs(c) {
+    const lay = isOpen(c.id) && $("#recbody .reclayout:not(.solo)"); if (!lay) return;
+    const rest = $(".recrest", lay), at = (k) => rest.querySelector(`:scope > #sec-${k}`), have = TABS.filter(at);
+    if (!state.recTab || (state.recTab !== "overview" && !have.includes(state.recTab))) state.recTab = "overview";
+    const title = (k) => (at(k).querySelector(".rsec-t") || {}).textContent || k, sum = (k) => (at(k).querySelector("[data-secsum]") || {}).textContent || "";
+    let nav = lay.querySelector(":scope > .rectabs");
+    if (!nav) { nav = document.createElement("div"); nav.className = "rectabs"; lay.prepend(nav); }
+    const later = laterList(c);
+    nav.innerHTML = `<div class="seg" role="tablist" aria-label="Parts of the card">${[["overview", "Overview"], ...have.map((k) => [k, tabName(c, k, title(k))])].map(([k, l]) =>
+      `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === state.recTab}" aria-pressed="${k === state.recTab}">${h(l)}</button>`).join("")}</div>` +
+      (later.length ? `<p class="reclater" id="reclater"><span class="muted">Open early:</span> ${later.map(([k, t]) => `<button type="button" class="linkbtn" data-secask="${k}">${t}</button>`).join('<span class="muted"> · </span>')}</p>` : "");
+    nav.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab, true)));
+    bindLater(c);
+    // the Overview's rows: one per part, its title and the part's own one-line summary (setSum keeps it current)
+    const rows = $("#ovrows", lay);
+    if (rows) { rows.innerHTML = have.map((k) => `<button type="button" class="ovrow" data-tabgo="${k}"><span class="rsec-t">${h(tabName(c, k, title(k)))}</span><span class="rsec-s" data-ovsum="${k}">${h(sum(k))}</span></button>`).join("");
+      rows.hidden = !have.length; }
+    applyTab(lay);
+  }
+  // the part shown, its tab pressed; the text boxes of a part that was hidden are fitted to their text now (fitArea skips hidden ones)
+  function applyTab(lay) {
+    let k = state.recTab || "overview";
+    if (k !== "overview" && !lay.querySelector(`:scope > .recrest > #sec-${k}`)) k = state.recTab = "overview";  // never a blank main column
+    lay.dataset.tab = k;
+    lay.querySelectorAll(":scope > .recrest > details.rsec").forEach((d) => { const on = d.dataset.sec === k; d.classList.toggle("on", on); if (on && !d.open) { d.dataset.state = "1"; d.open = true; } });
+    lay.querySelectorAll(":scope > .rectabs [data-tab]").forEach((b) => { const on = b.dataset.tab === k; b.setAttribute("aria-selected", on); b.setAttribute("aria-pressed", on); });
+    const panel = k === "overview" ? lay.querySelector(":scope > .recnext") : lay.querySelector(`:scope > .recrest > #sec-${k}`);
+    // (and Show more only under a text that is cut: the Overview's short read)
+    if (panel) requestAnimationFrame(() => { panel.querySelectorAll("textarea").forEach(fitArea);
+      panel.querySelectorAll(".ovcard .clampbox").forEach((b) => { const p = b.querySelector(".clamp4"), m = b.querySelector("[data-more]");
+        if (p && m && !b.classList.contains("open")) m.hidden = p.scrollHeight <= p.clientHeight + 1; }); });
+  }
+  function selectTab(k, byClick) {
+    const lay = $("#recbody .reclayout:not(.solo)"); if (!lay) return;
+    if (k !== "overview" && !lay.querySelector(`:scope > .recrest > #sec-${k}`)) k = "overview";  // a part that has left the card
+    state.recTab = k; applyTab(lay);
+    if (byClick) { $("#recbody").scrollTop = 0; $("#recdlg").scrollTop = 0; const b = lay.querySelector(`:scope > .rectabs [data-tab="${k}"]`); if (b) b.focus({ preventScroll: true }); }
+  }
+  // a row of the Overview, or a link in it ("All answers, the CV and files"), opens its part
+  $("#recbody").addEventListener("click", (e) => { const b = e.target.closest && e.target.closest("[data-tabgo]"); if (b) selectTab(b.dataset.tabgo, true); });
   const isOpen = (id) => $("#recdlg").open && $("#recdlg").dataset.cid === id;
   const callKind = (x) => x === "Shortlist" || x === "Go" ? "ok" : x === "Decline" || x === "No" ? "bad" : x ? "warn" : "";
   // The latest call, with its step and the name of each person who decided there: "Interview · Kostya: No", "2nd interview · Julieta: Go ·
@@ -1084,7 +1181,10 @@
     const kind = ["declined", "withdrawn"].includes(c.stage) ? "bad" : ["offer", "hired"].includes(c.stage) ? "ok" : "";
     const w = wsOf(c), m = w && !w.failed ? w.meta : null, wsLink = m && /^https?:\/\/\S+$/i.test(m.link || "") ? m.link : "";
     const role = roleOf(c.role_id);
-    const facts = [c.id, roleName(c.role_id) + (isArchivedRole(role) ? " (archived)" : isClosedRole(role) ? " (earlier round)" : ""), c.sources, c.applied ? "applied " + fmt(c.applied) : "", c.location, c.english ? "English: " + c.english : ""].filter(Boolean);
+    // the self-rated English only while the record is in screening (Kostya, 14 Dec 2026, on Maria Cecilia's card the day before her
+    // proposal: "English: Conversational (LinkedIn form) for a candidate that comes to the last step"); Application keeps it
+    const facts = [c.id, roleName(c.role_id) + (isArchivedRole(role) ? " (archived)" : isClosedRole(role) ? " (earlier round)" : ""), c.sources, c.applied ? "applied " + fmt(c.applied) : "", c.location,
+      c.english && reachedIdx(c) < stageIdx("interview booked") ? "English: " + c.english : ""].filter(Boolean);
     const links = [c.linkedin ? linkChip(c.linkedin, "LinkedIn") : "", ...appLinks(c), ...sentFileLinks(c), cvOpen(c, "chip link"),
       m && Number(m.size) > 0 ? `<a class="chip link" href="${API}worksample/${encodeURIComponent(c.id)}/file" target="_blank" rel="noopener" title="${h(m.filename || c.ws_file || "")}">Open work sample ↗</a>` : wsLink ? linkChip(wsLink, "Work sample") : "",
       c.email ? `<a class="chip link mail" href="mailto:${h(c.email.trim())}" title="${h(c.email)}">${h(c.email.trim())}</a>` : ""].filter(Boolean);
@@ -1094,8 +1194,10 @@
     const grp = groupOf(c), norm = (s) => s.toLowerCase().replace(/\b1st\b/g, "first").replace(/\b2nd\b/g, "second"), sameWord = norm(statusOf(c)).includes(norm(grp));
     // Claude's call names its step like the people's, and goes quiet once a person has made the screening call (14 Nov live QA: a red
     // "Claude · Decline" stayed beside Kostya's Shortlist and every later Go)
-    return `<div class="rchips"><span class="pill st ${kind}" title="Status">${h(statusOf(c))}</span>${declineOwed(c) ? `<span class="pill warn" title="The call is Decline, and the decline isn't sent yet: send it, then set the stage to Rejected">decline not sent</span>` : ""}${sameWord ? "" : `<span class="pill grp" title="Stage">${h(grp)}</span>`}${callChip(c)}${
-      !hideClaude && !blindNow(c) && c.agent_call ? pill("Screening · Claude: " + c.agent_call, c.your_call ? "" : callKind(c.agent_call)) : ""}</div>
+    // Light first (Kostya, 14 Dec 2026, the card "same logic" as Resources): the status alone; the calls are once, in the Decision panel's
+    // steps, and Claude's on its 1 · Screening line and in Claude's read (callChip and the stage pill are no longer drawn here)
+    void sameWord; void hideClaude;
+    return `<div class="rchips"><span class="pill st ${kind}" title="Status">${h(statusOf(c))}</span>${declineOwed(c) ? `<span class="pill warn" title="The call is Decline, and the decline isn't sent yet: send it, then set the stage to Rejected">decline not sent</span>` : ""}</div>
       <p class="rmeta">${facts.map(h).join(" · ")}</p>${links.length ? `<div class="rlinks">${links.join("")}</div>` : ""}`;
   }
   const setHead = (c, hideClaude) => { if (isOpen(c.id)) $("#recsub").innerHTML = headHtml(c, hideClaude); };
@@ -1146,7 +1248,8 @@
     const kv = (k, v) => v ? `<dt>${h(k)}</dt><dd>${h(v)}</dd>` : "";
     const furthest = reachedIdx(c) > stageIdx(c.stage || "applied") ? stageLabel(reachedOf(c)) : "";
     const links = (c.linkedin ? [linkChip(c.linkedin, "LinkedIn")] : []).concat(urlsIn(c.cv).filter((u) => !/linkedin\.com\/hiring\/applicants|drive\.google\.com|docs\.google\.com/.test(u)).map((u) => linkChip(u)));
-    const facts = kv("Location", c.location) + kv("Email", c.email) + kv("English, self-rated", c.english) + kv("Headline", c.headline) + kv("Referred by", c.referred_by) + kv("Furthest stage", furthest) + kv("Scores", c.scores) + kv("Latest reply", c.latest_reply) + kv("Last contact", c.last_contact);
+    // (the form's English only until the intro call has heard theirs: Kostya, 14 Dec 2026)
+    const facts = kv("Location", c.location) + kv("Email", c.email) + kv("English, self-rated", reachedIdx(c) < stageIdx("interview done") ? c.english : "") + kv("Headline", c.headline) + kv("Referred by", c.referred_by) + kv("Furthest stage", furthest) + kv("Scores", c.scores) + kv("Latest reply", c.latest_reply) + kv("Last contact", c.last_contact);
     const sent = sentFilesOf(c);
     return [facts ? `<dl class="kv">${facts}</dl>` : "", screeningBlock(c), cvBlock(c),
       // each file can be taken off the card, as a comment can be deleted (8 Dec 2026, Yana: a CV of someone else's on Fernando Testoni's
@@ -1189,7 +1292,9 @@
         <label><span class="lbl">Stage</span>${stageSelect(c)}</label>
         <label><span class="lbl">Due</span>${dateField("due", c.due)}<span class="duelate" data-duelate>${lateSay(daysLate(c))}</span></label>
         <label class="full"><span class="lbl">Next step</span><textarea name="next_step" class="fit oneline" rows="2" data-max="168">${h(c.next_step)}</textarea></label>
-        <label class="full"><span class="lbl">Notes</span><textarea name="notes" rows="12" data-max="4000">${h(c.notes)}</textarea></label>
+        ${id ? `<details class="fold plain full notesfold"><summary><span>Notes</span><span class="notesprev">${h(c.notes ? oneLine(c.notes).slice(0, 140) : "none yet")}</span></summary>
+          <label class="full"><span class="lbl">Notes</span><textarea name="notes" rows="12" data-max="4000">${h(c.notes)}</textarea></label></details>`
+          : `<label class="full"><span class="lbl">Notes</span><textarea name="notes" rows="12" data-max="4000">${h(c.notes)}</textarea></label>`}
         <details class="fold plain more full"><summary>Referral and hire fields</summary><div class="form inner">
           <label><span class="lbl">Referred by</span><input name="referred_by" value="${h(c.referred_by)}" placeholder="Who on the team or in our network"></label>
           <label><span class="lbl">Referral bounty</span><input name="bounty" value="${h(c.bounty)}" placeholder="Blank until Kostya sets it"></label>
@@ -1218,6 +1323,10 @@
   // (busy while it opens: the live refresh leaves the lists it reads in place; see refresh)
   async function openCandidate(id) { busy++; try { await openCandidateNow(id); } finally { busy--; } }
   async function openCandidateNow(id) {
+    // the part asked for (a link's #candidates/<ID>/<part>, Calibration's Scorecards) and J/K's tab carried over: read once and cleared
+    // here, before anything can fail or return, so neither reaches the next card opened (review, 14 Dec 2026)
+    const focus = state.focusSec, carryTab = state.tabCarry, again = !!id && isOpen(id);
+    state.focusSec = ""; state.tabCarry = false;
     if (wsLive) await wsLive.flush();  // a call note still in its field is saved before any record is read (again)
     // What was typed in the Decision panel and not saved yet stays when the same record is drawn again (a link or a file added, a message
     // marked sent, a save refused because the stage changed meanwhile)
@@ -1247,22 +1356,26 @@
     if (!state.boot) await loadBoot();
     if (!id) openRecord("New candidate", roleName(c.role_id), `<div class="reclayout solo">${decisionHtml(c, id)}</div>`, null, "");
     else {
-      const sheets = parseSheets(c.interview_sheet), focus = state.focusSec;
-      state.focusSec = "";
-      // Claude's read starts open when there is no call sheet
-      const read = section("read", "Claude's read", readSummary(c), readBlock(c), !sheets.length);
-      // The main column opens on the Next call panel; a card without a call sheet opens on Claude's read instead, so on a narrow screen,
-      // where the Decision panel comes right after this first part, the evidence comes before the form (14 Nov review: a phone opened a
-      // screening card on an empty form, with Claude's read 900px down). Its Next step comes first all the same, in a slim panel (14 Nov live
-      // QA: a booked interview showed only in the Decision panel's field, under the Save bar); setNow keeps it with the Next step saved. Not
-      // #sec-next, which is a call sheet's.
-      const nowp = `<section class="callp nowp" aria-label="Next step"${c.next_step ? "" : " hidden"}><div class="callhd"><span class="eyebrow">${nowName(c)}</span></div>
-        <div class="callb"><p class="callnow" id="callnow" title="${h(nowText(c))}">${callNowHtml(c)}</p></div></section>`;
-      openRecord(c.name, "", `<div class="reclayout"><div class="recnext">${sheets.length ? nextCallHtml(c, sheets[0]) : nowp + read}</div>
-        <div class="recside">${decisionHtml(c, id)}</div>
-        <div class="recrest">${(sheets.length ? read : "") + sectionList(c, sheets).filter((x) => x[3]).map(([k, t, sm, b]) => section(k, t, sm, b, asked(c, k))).join("") + laterHtml(c)}</div></div>`, id, headHtml(c));
+      const sheets = parseSheets(c.interview_sheet);
+      // The part shown (14 Dec 2026, tabs): the same card drawn again keeps its tab, J or K keeps it where the next card has it (stepRecord
+      // sets tabCarry), any other opening starts on Overview
+      if (!again && !carryTab) state.recTab = "overview";
+      // Claude's read in full is a part (a tab) on every card now; the Overview carries it in short on a card still in screening
+      const read = section("read", "Claude's read", readSummary(c), readBlock(c), true);
+      // The Overview (light first, Kostya 14 Dec 2026): a call-sheet card's Next call panel as before; a card still in screening, Claude's
+      // call in short and the first answers, the evidence for the call beside the Decision panel; then one line per part. The Next step
+      // shows once, in the Decision panel (its own panel here repeated it).
+      const early = !sheets.length && reachedIdx(c) < stageIdx("interview booked");
+      const overview = (sheets.length ? nextCallHtml(c, sheets[0]) : "") + (early ? `<section class="ovcard" id="ovread">${readLight(c)}${answersLight(c)}</section>` : ovLater(c)) +
+        `<div class="ovrows" id="ovrows" hidden></div>`;
+      // (the part shown before the Decision panel in the page, so focus and a screen reader go tabs, part, panel, as the eye does; the
+      // grid still puts the panel on the right, and last on a narrow screen: review, 14 Dec 2026)
+      openRecord(c.name, "", `<div class="reclayout"><div class="recnext">${overview}</div>
+        <div class="recrest">${read + sectionList(c, sheets).filter((x) => x[3]).map(([k, t, sm, b]) => section(k, t, sm, b, asked(c, k))).join("")}</div>
+        <div class="recside">${decisionHtml(c, id)}</div></div>`, id, headHtml(c));
+      stepGate(c); drawTabs(c);
       if (focus) openSec(focus, true);
-      bindLater(c); bindScoreBlock(c); bindWsBlock(c); bindMsgs($("#recbody"), c); bindCvCheck($("#recbody"), () => render(true)); bindFileAdd(c);
+      bindScoreBlock(c); bindWsBlock(c); bindMsgs($("#recbody"), c); bindCvCheck($("#recbody"), () => render(true)); bindFileAdd(c);
     }
     bindRecordForm(c, id, carry);
     // the record J opens next, read ahead once this one is drawn
@@ -1279,17 +1392,17 @@
     ["msgs", "Messages", msgsSummary(c), messagesHtml(c)], ["app", "Application", appSummary(c), applicationHtml(c)],
     ["earlier", "Earlier calls", earlierSummary(c, sheets.slice(1)), sheets.length > 1 ? earlierHtml(c, sheets.slice(1)) : ""]];
   // The sections someone may need before their step, as one quiet line at the card's end (not on a closed record: its steps are over)
-  function laterHtml(c) {
-    if (isClosedStage(c)) return "";
-    const w = wsOf(c), can = [rubricOf(c.role_id) && !cardsOn(c) ? ["cards", "Scorecards"] : null,
+  // (since 14 Dec 2026 drawn beside the card's tabs, by drawTabs)
+  function laterList(c) {
+    if (isClosedStage(c)) return [];
+    const w = wsOf(c);
+    return [rubricOf(c.role_id) && !cardsOn(c) ? ["cards", "Scorecards"] : null,
       w && !w.failed && !wsOn(c) && wsInRubric(c) && !isClosedRole(roleOf(c.role_id)) ? ["ws", "Work sample"] : null].filter(Boolean);
-    // "Open early" says what the link does (14 Nov live QA: "Before their step:" didn't)
-    return can.length ? `<p class="reclater" id="reclater"><span class="muted">Open early:</span> ${can.map(([k, t]) => `<button type="button" class="linkbtn" data-secask="${k}">${t}</button>`).join('<span class="muted"> · </span>')}</p>` : "";
   }
   function bindLater(c) {
     document.querySelectorAll("#reclater [data-secask]").forEach((b) => b.addEventListener("click", () => {
       const k = b.dataset.secask; state.secAsk[c.id] = { ...(state.secAsk[c.id] || {}), [k]: true };
-      syncSections(c); openSec(k, true);
+      syncSections(c); selectTab(k, true);  // (the focus on the new tab: the button pressed is gone with the redrawn row)
     }));
   }
   // The sections that apply now and aren't on the card yet (a stage saved in the panel, one asked for) join it in their place, bound
@@ -1308,9 +1421,23 @@
       if (k === "msgs") bindMsgs($("#sec-msgs"), c);  // a blind record's, once its call is saved
       if (k === "app") bindFileAdd(c);
     }
-    const old = rest.querySelector(":scope > #reclater"), later = laterHtml(c);
-    if (old) old.remove();
-    if (later) { rest.insertAdjacentHTML("beforeend", later); bindLater(c); }
+    // the tabs, the Overview's rows and the Open early line follow the parts the card has now; a step the stage now reaches shows
+    stepGate(c); drawTabs(c);
+  }
+  // 2 · Interview and 3 · Second interview show once the record gets near them (14 Dec 2026, the light card: they were on every card,
+  // a new applicant's and a rejected one's too), or when a call is made there or "Decide now" was opened. Hidden, not taken out: the form's
+  // steps, marks and carried edits still find them.
+  function stepGate(c) {
+    if (!isOpen(c.id)) return;
+    for (const [step, from] of [["interview", "messaged"], ["second", "interview done"]]) {
+      const li = $("#dstep-" + step); if (!li) continue;
+      // a closed record keeps a step it reached (a No after the interview goes in 2 · Interview, also once Rejected is set: review, 14 Dec),
+      // and a step with a call typed or refused stays in sight
+      const busy = !!li.querySelector("[data-dmark].bad, [data-dmark].warn");
+      const on = busy || decOf(c, step).length > 0 || !!state.dOpen[`${c.id}|${step}`]
+        || (isClosedStage(c) ? reachedIdx(c) >= stageIdx(DFROM[step]) : reachedIdx(c) >= stageIdx(from));
+      li.hidden = !on;
+    }
   }
   // The Decision panel's form: one Save for everything in it (14 Nov review: four Saves, and the biggest one, pinned at the panel's foot, left
   // the interview decisions picked above it unsaved while it said "Saved"). Only what changed since the form was drawn is sent, so an
@@ -1376,6 +1503,7 @@
         if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === v)) el.add(new Option(v, v), 0);
         el.value = v; init[k] = el.value;
         if (el.tagName === "TEXTAREA") fitArea(el);
+        if (k === "notes") { const p = f.querySelector(".notesfold .notesprev"); if (p) p.textContent = v.trim() ? oneLine(v).slice(0, 140) : "none yet"; }
       }
       if (!screenDirty()) redraw("screening");
     };
@@ -1393,6 +1521,13 @@
       notes.addEventListener("input", () => { const was = notes.offsetHeight; growArea(notes); if (notes.offsetHeight > was) clearOfFoot(notes); });
       fitArea(notes); requestAnimationFrame(() => fitArea(notes));
     }
+    // Notes folded to one line on a card (14 Dec 2026, the light card): opened, the box is fitted to its text and kept clear of the Save bar;
+    // the line follows what is typed, so a change shows folded too
+    const nf = f.querySelector("details.notesfold");
+    if (nf && notes) {
+      nf.addEventListener("toggle", () => { if (nf.open) { fitArea(notes); requestAnimationFrame(() => clearOfFoot(notes)); } });
+      notes.addEventListener("input", () => { const p = nf.querySelector(".notesprev"); if (p) p.textContent = notes.value.trim() ? oneLine(notes.value).slice(0, 140) : "none yet"; });
+    }
     // A new record's heading and whose call it is follow the search picked (23 Nov audit: they stayed the first search's, "Brand & Content"
     // and "Kostya makes this call" over a sales designer); a call and a reason already picked stay
     if (!id && f.elements.role_id) f.elements.role_id.addEventListener("change", () => {
@@ -1409,7 +1544,11 @@
       for (const [k, v] of Object.entries(edits.append || {})) { const el = f.elements[k]; if (!el || el instanceof RadioNodeList || !v) continue; el.value = el.value.trim() ? `${el.value.trimEnd()}\n\n${v}` : v; if (el.tagName === "TEXTAREA") fitArea(el); }
       // (a viewer with no screening row of their own on this record, D2, gets no call carried)
       if (edits.fields && ("your_call" in edits.fields || "your_reason" in edits.fields) && f.elements.your_call) { press(f, "yourcall", f.elements.your_call.value); show("screening", true); }
+      // (a carried Notes text opens its fold, so what is still to be saved is in sight)
+      const nfold = f.querySelector("details.notesfold");
+      if (nfold && ("notes" in (edits.fields || {}) || (edits.append || {}).notes)) { nfold.open = true; const p = nfold.querySelector(".notesprev"); if (p && f.elements.notes) p.textContent = oneLine(f.elements.notes.value).slice(0, 140); }
       for (const [step, v] of Object.entries(edits.decs || {})) {
+        const sli = $("#dstep-" + step); if (sli) sli.hidden = false;  // a step the stage hasn't reached yet, shown for the call carried to it
         if (!f.querySelector(`.drow[data-dstep="${step}"]`)) { state.dOpen[`${c.id}|${step}`] = true; redraw(step); }
         const row = f.querySelector(`.drow[data-dstep="${step}"]`); if (!row) continue;
         show(step, true); press(row, "dec-" + step, v.call); $("textarea", row).value = v.reason; fitArea($("textarea", row));
@@ -1530,7 +1669,9 @@
           if (hadMsgs && (called || reasoned || "stage" in data)) redrawMsgs(c);
           // a stage saved can bring a step's turn (2 · Interview from the first interview's booking on): the steps nobody is typing in follow
           ["interview", "second"].forEach((s) => { const row = f.querySelector(`.drow[data-dstep="${s}"]`); if (!row || !rowDirty(row)) redraw(s); });
-          if (wasBlind) { const rb = $("#sec-read .rsec-b"); if (rb) rb.innerHTML = readBlock(c); setSum("read", readSummary(c)); }  // a blind record shows Claude's read now
+          // a blind record shows Claude's read now, and hides it again when the call is taken back (the Overview's short read too)
+          if (wasBlind !== blindNow(c)) { const rb = $("#sec-read .rsec-b"); if (rb) rb.innerHTML = readBlock(c); setSum("read", readSummary(c));
+            const ov = $("#ovread"); if (ov) ov.innerHTML = readLight(c) + answersLight(c); }
         }
         setHead(c);
         say(failed.length ? `Not saved: ${failed.join(", ")}` : "Saved", !!failed.length);
@@ -1943,7 +2084,7 @@
     // something typed in it stays (23 Nov, third review: Messages kept message 1's box and Mark as sent under "Yana's call, not made yet")
     if (blindNow(c)) {
       const log = body.querySelector(":scope > .logmsg"), typed = !!log && [...log.querySelectorAll("textarea")].some((t) => t.value.trim());
-      if (!typed) { sec.remove(); return; }
+      if (!typed) { sec.remove(); drawTabs(c); return; }  // (its tab and Overview row go with it: review, 14 Dec 2026)
       [...body.children].forEach((el) => { if (el !== log) el.remove(); }); return;
     }
     setSum("msgs", msgsSummary(c));
@@ -2324,13 +2465,22 @@
     const rub = rubricOf(c.role_id);
     if (!rub) return "";
     const cards = cardsFor(c.id), me = state.boot.who;
-    const firstWith = rub.stages.find(([st]) => cards.some((k) => k.stage === st));
-    const cur = state.cardStage[c.id] || (firstWith || rub.stages[0])[0];
+    // Only the stages that have a card, plus the step after the latest of them (the one coming up, to score), and the stage asked for;
+    // the card opens on the latest stage scored (Kostya, 14 Dec 2026, on Maria Cecilia's card before her proposal: "Intro call. No cards for
+    // this stage yet." came first)
+    const withCards = rub.stages.filter(([st]) => cards.some((k) => k.stage === st)), lastWith = withCards[withCards.length - 1];
+    const known0 = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id));
+    const upNext = known0 ? null : rub.stages[lastWith ? rub.stages.indexOf(lastWith) + 1 : 0];
+    const cur = state.cardStage[c.id] || (lastWith || upNext || rub.stages[0])[0];
     const curLabel = (rub.stages.find(([st]) => st === cur) || [cur, cur])[1];
     const here = cards.filter((k) => k.stage === cur).sort((a, b) => scorerRank(a.scorer) - scorerRank(b.scorer));
     const ai = here.find((k) => k.scorer === "ai"), mine = here.find((k) => k.scorer === me);
     const edit = state.cardEdit && state.cardEdit.cid === c.id && state.cardEdit.stage === cur ? state.cardEdit : null;
-    const tabs = seg("cardstage", rub.stages.map(([st, l]) => [st, l + (cards.some((k) => k.stage === st) ? ` · ${cards.filter((k) => k.stage === st).length}` : "")]), cur);
+    const tabStages = rub.stages.filter(([st]) => cards.some((k) => k.stage === st) || st === cur || (upNext && st === upNext[0]));
+    // the rest of the scorecard's stages one click away, folded, for a stage the record reached with no card before it (re-check, 14 Dec)
+    const otherStages = rub.stages.filter((s) => !tabStages.includes(s));
+    const tabs = (tabStages.length > 1 ? seg("cardstage", tabStages.map(([st, l]) => [st, l + (cards.some((k) => k.stage === st) ? ` · ${cards.filter((k) => k.stage === st).length}` : "")]), cur) : "") +
+      (otherStages.length ? `<details class="fold plain"><summary>Other stages</summary>${seg("cardstage", otherStages.map(([st, l]) => [st, l]), "")}</details>` : "");
     const tested = (r) => (r.stages || "").split(",").includes(cur);
     const rowsFor = rub.scored.filter((r) => tested(r) || here.some((k) => itemOf(k, r.id).score != null));
     const untested = rub.scored.filter((r) => !rowsFor.includes(r));
@@ -2378,16 +2528,16 @@
     const shown = edit && edit.mode === "blank" ? `<p class="muted small">The other cards stay hidden until you save yours, so they don't steer your scores.</p>`
       : hideForBlind ? `<details class="fold plain"><summary>Show the ${here.length} card${here.length > 1 ? "s" : ""} for this stage${gaps ? ` · ${gaps} gap${gaps > 1 ? "s" : ""} over one point` : ""}</summary>${tableHtml}</details>
         <p class="muted small">You haven't scored this stage yet. Score blind first if you want your card to count as an independent check.</p>` : tableHtml;
-    return `<div class="secin" id="scoreblock"><div class="readhead"><div><h3>${h(curLabel)}${gaps && !hideForBlind ? ` <span class="muted">· ${gaps} gap${gaps > 1 ? "s" : ""} over one point</span>` : ""}</h3></div><span class="cmeta">${h(rub.rule.version || "")}</span></div>
+    return `<div class="secin" id="scoreblock" data-cur="${h(cur)}"><div class="readhead"><div><h3>${h(curLabel)}${gaps && !hideForBlind ? ` <span class="muted">· ${gaps} gap${gaps > 1 ? "s" : ""} over one point</span>` : ""}</h3></div><span class="cmeta">${h(rub.rule.version || "")}</span></div>
       ${tabs}
-      ${here.length ? "" : `<p class="muted">No cards for this stage yet. The AI recruiter drafts one from the recording's transcript; you confirm or edit it.</p>`}
+      ${here.length ? "" : `<p class="muted">No card for this stage yet.</p>`}
       ${shown}
       ${known ? `<p class="muted small">This candidate's outcome is already known, so cards saved here can't be blind. They show the rubric at work but don't count in Calibration.</p>` : ""}
       ${actions ? `<div class="pact">${actions}</div>` : ""}
       ${edit ? cardEditor(c, rub, cur, edit, ai, mine) : ""}
-      ${ref ? `<div class="scref"><span class="lbl">Reference rule · not an automatic decision</span><p>${h(ref.text)}</p>${ref.note ? `<p class="muted small">${h(ref.note)}</p>` : ""}</div>
-      <p class="muted small">Studio computes no decision at this stage. The AI recruiter's card is advice; the people who interview decide.</p>`
-        : `<p class="muted small">${h(rub.rule.decision)} The AI recruiter's card is advice; the people who interview decide.</p>`}</div>`;
+      ${ref ? "" : `<p class="muted small">${h(rub.rule.decision)} The AI recruiter's card is advice; the people who interview decide.</p>`}</div>`;
+    // (a reference-only stage's rule text stays in the scorecard document, not on the card: Kostya, 14 Dec 2026, "Reference rule · not an
+    // automatic decision - why is it even here?")
   }
   function cardEditor(c, rub, stage, edit, ai, mine) {
     const base = edit.mode === "edit" ? mine : edit.mode === "draft" ? ai : null;
@@ -2428,7 +2578,8 @@
     const again = () => { const cur = $("#scoreblock"); if (cur) { cur.outerHTML = scoreBlock(c); bindScoreBlock(c); } };
     bindSeg(el, "cardstage", (v) => { state.cardStage[c.id] = v; state.cardEdit = null; again(); });
     el.querySelectorAll("[data-scstart]").forEach((b) => b.addEventListener("click", () => {
-      state.cardEdit = { cid: c.id, stage: state.cardStage[c.id] || (el.querySelector('[data-seg="cardstage"] [aria-pressed="true"]') || {}).dataset.v, mode: b.dataset.scstart };
+      // (the stage the block shows, which it carries: with one stage there are no stage buttons to read it from; re-check, 14 Dec 2026)
+      state.cardEdit = { cid: c.id, stage: state.cardStage[c.id] || el.dataset.cur, mode: b.dataset.scstart };
       again(); const f = $("#scform"); if (f) f.scrollIntoView({ block: "start", behavior: "smooth" });
     }));
     const f = $("#scform");
@@ -2445,6 +2596,9 @@
       await api("scorecards", "POST", { candidate_id: c.id, stage: edit.stage, items, must_pass: d.must_pass, must_pass_note: d.must_pass_note, summary: d.summary,
         started_from: edit.mode === "edit" ? (mine && mine.started_from) || "blank" : edit.mode });
       state.cards = await api("scorecards"); state.cardEdit = null; again(); wsScoreRefresh(c); setSum("cards", cardsSummary(c)); refreshCalls(c);
+      // the Overview's scores so far follow the card just saved (unfolded now for its scorer), on a card past screening
+      const ol = $("#ovlater"), html = ovLater(c);
+      if (ol) ol.outerHTML = html; else if (html && !$("#ovread")) { const r = $("#ovrows"); if (r) r.insertAdjacentHTML("beforebegin", html); }
     });
   }
 
@@ -2462,13 +2616,16 @@
   const wsLoad = (id) => api("worksample/" + encodeURIComponent(id), "GET", null, null).catch((e) => ({ failed: String((e && e.message) || e) }));
   const wsOf = (c) => state.wsBy[c.id];
   const wsHas = (w) => !!(w && !w.failed && (w.meta || (w.flaws || []).length || (w.questions || []).length));
-  const wsInRubric = (c) => { const rub = rubricOf(c.role_id); return !!(rub && rub.stages.some(([st]) => st === "worksample")); };
+  // (the PM scorecard calls its test "written": 14 Dec 2026)
+  const wsInRubric = (c) => { const rub = rubricOf(c.role_id); return !!(rub && rub.stages.some(([st]) => st === "worksample" || st === "written")); };
   // The Work sample section once there is something in it, or once the step is near: the test sent (or later), or the first interview booked
   // in a role whose scorecard has the step (the test often goes out right after that call, before the stage says so: second 14 Nov review).
   // An earlier round's people never get one now (14 Nov review: every TA and Brand & Content card, a screening decline and a March hire
   // included, showed "Nothing received yet" with an upload form for a test never sent). Before that, "Before their step" at the card's end
   // brings it, and Scorecards, to a card that needs them early.
-  const wsShown = (c) => wsHas(wsOf(c)) || (!isClosedRole(roleOf(c.role_id)) && (reachedIdx(c) >= stageIdx("work sample") || (wsInRubric(c) && !isClosedStage(c) && reachedIdx(c) >= stageIdx("interview booked"))));
+  // A search whose scorecard has no test at all (Sales Designer: intro call, role-play, proposal) gets no empty upload form, even past the
+  // stage "work sample" in the funnel's order (14 Dec 2026, the light card: every sales designer at a role-play showed "Nothing received yet")
+  const wsShown = (c) => wsHas(wsOf(c)) || (!isClosedRole(roleOf(c.role_id)) && (!rubricOf(c.role_id) || wsInRubric(c)) && (reachedIdx(c) >= stageIdx("work sample") || (wsInRubric(c) && !isClosedStage(c) && reachedIdx(c) >= stageIdx("interview booked"))));
   const wsWhen = (s) => !s ? "" : /T\d{2}:\d{2}/.test(s) ? fmtTime(s) : fmt(s);
   // The type comes from the file's extension through this list, never from the browser's own guess: an .html or .svg sent as itself would
   // open as a page on Studio's address (5 Nov review). The Worker keeps the same list and serves anything else as a plain download.
@@ -2480,9 +2637,11 @@
     return first.length <= 70 ? first : first.slice(0, 60).replace(/\s+\S*$/, "") + "…"; };
   // The score in one line, from the worksample cards block 4 already loaded. Like block 4, the cards stay folded for someone who
   // hasn't scored this stage yet, so they can score blind first.
+  // the scorecard stage that scores the test: "worksample", or the PM scorecard's "written" (review, 14 Dec 2026)
+  const wsStage = (c) => { const r = rubricOf(c.role_id); return ((r && r.stages.find(([st]) => st === "worksample" || st === "written")) || ["worksample"])[0]; };
   function wsScoreHtml(c) {
-    const cards = cardsFor(c.id).filter((k) => k.stage === "worksample").sort((a, b) => scorerRank(a.scorer) - scorerRank(b.scorer));
-    const go = rubricOf(c.role_id) ? `<button type="button" class="linkbtn small" data-wsgo>Work sample tab in Scorecards</button>` : "";
+    const cards = cardsFor(c.id).filter((k) => k.stage === wsStage(c)).sort((a, b) => scorerRank(a.scorer) - scorerRank(b.scorer));
+    const go = rubricOf(c.role_id) && wsInRubric(c) ? `<button type="button" class="linkbtn small" data-wsgo>Work sample tab in Scorecards</button>` : "";
     const one = (k) => `<span class="wsscorer">${h(scorerName(k.scorer))} <b>${k.weighted != null ? Number(k.weighted).toFixed(2) : "–"}</b>${decisionPill(k.decision)}${k.must_pass === "fail" ? pill("must-pass fail", "bad") : ""}</span>`;
     const ai = cards.filter((k) => k.scorer === "ai"), people = cards.filter((k) => k.scorer !== "ai");
     const known = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id));
@@ -2561,10 +2720,9 @@
       // Scorecards isn't on the card yet (before its step): it joins it here, so the button always leads somewhere (14 Nov review)
       if (!$("#scoreblock")) { state.secAsk[c.id] = { ...(state.secAsk[c.id] || {}), cards: true }; syncSections(c); }
       const sb = $("#scoreblock"); if (!sb) return;
-      state.cardStage[c.id] = "worksample"; state.cardEdit = null;
+      state.cardStage[c.id] = wsStage(c); state.cardEdit = null;
       sb.outerHTML = scoreBlock(c); bindScoreBlock(c);
-      openSec("cards");
-      $("#sec-cards").scrollIntoView({ block: "start", behavior: "smooth" });  // the section's title and fold in sight, not only its body
+      selectTab("cards", true);  // the Scorecards tab, with the focus on it (the button pressed is hidden with its part)
     });
   }
   function wsScoreRefresh(c) { const el = $("#wsscore"); if (el) { el.outerHTML = wsScoreHtml(c); bindWsGo(c); } }
@@ -2854,8 +3012,9 @@
       histReplace(state.pushedRec ? { rec: next } : null, "#candidates/" + encodeURIComponent(next));
       if (state.pushedRec) state.pushedRec = next;
       state.lastOpen = next;
+      state.tabCarry = true;  // the next card opens on the same tab where it has it (14 Dec 2026, the card's tabs)
       await openCandidate(next);
-    } finally { stepping = false; }
+    } finally { stepping = false; state.tabCarry = false; }
   }
   $("#recprev").addEventListener("click", () => stepRecord(-1));
   $("#recnext").addEventListener("click", () => stepRecord(1));
@@ -2911,7 +3070,18 @@
     if ($("#recbody form[data-wsup][data-dirty]")) parts.push("the work sample file or link");
     return parts;
   };
-  const closeOk = () => { const p = unsavedParts(); return !p.length || confirm(`${p.join(", ")}: not saved. Close the record anyway?`); };
+  const closeOk = () => { const p = unsavedParts(); if (!p.length || confirm(`${p.join(", ")}: not saved. Close the record anyway?`)) return true;
+    revealUnsaved(); return false; };
+  // Kept open at that question: the tab that holds what isn't saved comes up (14 Dec 2026, the card's tabs: it could sit on a hidden one),
+  // and a Notes change opens its fold
+  function revealUnsaved() {
+    if ($("#recbody #scform[data-dirty]")) openSec("cards");
+    else if ($('#recbody .scrmsg[data-dirty="1"], #recbody .rmsg[data-dirty="1"]') || [...document.querySelectorAll("#recbody .logform:not([hidden]) textarea")].some((t) => t.value.trim())) openSec("msgs");
+    else if ($("#recbody form[data-wsup][data-dirty]")) openSec("ws");
+    const f = $("#cform"), nf = f && f.querySelector("details.notesfold"), what = f && f._what ? f._what() : [];
+    if (nf && !nf.open && what.includes("Notes")) nf.open = true;
+    Object.entries(DSTEPS).forEach(([step, label]) => { const li = $("#dstep-" + step); if (li && what.includes(label)) li.hidden = false; });
+  }
   // Close and Escape on a record opened from the list go back through its history entry, so they end where Back does (follow keeps the
   // list as it is); a record opened from a link leaves the address at the list
   const leaveRecord = () => { const pushed = state.pushedRec; state.pushedRec = "";
@@ -4033,9 +4203,11 @@
     // On the Candidates list as drawn, a record's address opens it over the list and the list's own address closes the open record (Back),
     // asking first about anything not saved; neither draws the list again nor moves it (23 Nov audit: through setView every close went back
     // to the top of 1,100 rows). Kept open, the move is undone.
+    // #candidates/<ID>/<part> (14 Dec 2026, the card's tabs): the card opens on that part (msgs, app, cards, ws, read, earlier)
+    const part = v === "candidates" && TABS.includes(sub) ? sub : "";
     if (v === "candidates" && state.view === "candidates" && state.boot && $("#view #q")) {
       const d = $("#recdlg"), cur = d.open ? d.dataset.cid : "";
-      if (id && id === cur) { took(); return; }
+      if (id && id === cur) { took(); if (part) openSec(part, true); return; }
       // asked whenever something is open over the list, the Add form too (no id: 23 Nov review, a Forward to a record's address replaced a
       // typed name and screening answers without a word)
       if (d.open && !closeOk()) { undo(); return; }
@@ -4048,6 +4220,7 @@
         // it, and Back between the two did nothing)
         if (fresh && !cur) history.replaceState({ ...history.state, rec: id }, "");
         state.pushedRec = history.state && history.state.rec === id ? id : ""; state.lastOpen = id;
+        if (part) state.focusSec = part;
         await openCandidate(id); return;
       }
       if (d.open) d.close();
@@ -4090,6 +4263,7 @@
     if (v === "candidates" && id && state.boot) {
       state.recOrder = state.listIds.includes(id) ? state.listIds.slice() : null; state.lastOpen = id;
       state.pushedRec = history.state && history.state.rec === id ? id : "";
+      if (part) state.focusSec = part;
       await openCandidate(id);
     }
     if (v === "doc" && id && state.boot) { await openDoc(id); histReplace(null, "#" + state.view); }  // a first visit to a document's address
