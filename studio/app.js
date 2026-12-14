@@ -1075,16 +1075,19 @@
   }
   // The Overview of a card past screening (Kostya, 14 Dec 2026, on Maria Cecilia's card before her proposal: "bullshit first screen with
   // zero relevance tied to the stage of the candidate"): after the Next call panel (the prep for the next step, the record's call sheet,
-  // which leads the Overview whenever there is one), the scores so far, stage by stage, each folded for a viewer who hasn't scored that stage
-  // (the blind rule of the cards themselves); the old screening read and its doubt stay in their tab. The CV, the files and the recordings
-  // are the header's links.
+  // which leads the Overview whenever there is one), the scores so far, stage by stage; the old screening read and its doubt stay in their
+  // tab. The CV, the files and the recordings are the header's links.
   function ovLater(c) {
-    const cards = cardsFor(c.id).filter((k) => !k.hindsight), rub = rubricOf(c.role_id), me = state.boot.who;
+    const cards = cardsFor(c.id).filter((k) => !k.hindsight), rub = rubricOf(c.role_id);
     const stages = rub ? rub.stages.filter(([st]) => cards.some((k) => k.stage === st)) : [...new Set(cards.map((k) => k.stage))].map((st) => [st, st]);
-    const known = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id));
-    const lines = stages.map(([st, label]) => { const ks = cards.filter((k) => k.stage === st), shown = known || ks.some((k) => k.scorer === me);
-      return `<li><span class="ovst">${h(label)}</span> ${shown ? ks.map((k) => `${h(scorerName(k.scorer))} ${k.weighted != null ? h(Number(k.weighted).toFixed(2)) : "–"}${k.decision ? ` · ${h(k.decision)}` : ""}`).join("; ")
-        : `<span class="muted">${ks.length} card${ks.length > 1 ? "s" : ""}, folded until you score this stage</span>`}</li>`; });
+    // Each step, each scorer's number, in the open (Kostya, 14 Dec 2026: "Scores so far - confusing. it should show the average score any of
+    // stakeholders made up to date for each step"): the card's weighted score where the stage has one, else the plain average of the rows
+    // it scored; the AI recruiter's card is "AI". People first, AI last. (The cards themselves still fold for a viewer who hasn't scored.)
+    const avg = (k) => { if (k.weighted != null) return Number(k.weighted); const v = (k.items || []).map((i) => i.score).filter((s) => s != null).map(Number);
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    const who = (k) => k.scorer === "ai" ? "AI" : firstName(k.scorer);
+    const lines = stages.map(([st, label]) => { const ks = cards.filter((k) => k.stage === st).sort((a, b) => (a.scorer === "ai") - (b.scorer === "ai") || scorerRank(a.scorer) - scorerRank(b.scorer));
+      return `<li><span class="ovst">${h(label)}</span> ${ks.map((k) => { const v = avg(k); return `${h(who(k))} ${v != null ? h(v.toFixed(2)) : "–"}`; }).join(" · ")}</li>`; });
     if (!lines.length) return "";
     return `<section class="ovcard" id="ovlater"><div><span class="lbl">Scores so far</span><ul class="ovscores">${lines.join("")}</ul><button type="button" class="linkbtn" data-tabgo="cards">The scorecards</button></div></section>`;
   }
@@ -1122,7 +1125,9 @@
   // #scform) works as before. The Decision panel stays beside every tab. A card opens on Overview; J and K keep the tab the next card has;
   // the same card drawn again (a save, a message logged) keeps its tab; an address #candidates/<ID>/<part> opens that part.
   // (Application last, the oldest information; Claude's screening read just before it: Kostya, 14 Dec 2026, on Maria Cecilia's card)
-  const TABS = ["cards", "ws", "msgs", "earlier", "read", "app"];
+  // then the order Kostya set the same evening: "Overview, Application, Claude's read, Scorecards, Messages" (Work sample after
+  // Scorecards, Earlier calls last, where a card has them)
+  const TABS = ["app", "read", "cards", "ws", "msgs", "earlier"];
   const tabName = (c, k, title) => k === "msgs" ? (msgsOf(c).length ? `Messages ${msgsOf(c).length}` : "Messages") : title;
   function drawTabs(c) {
     const lay = isOpen(c.id) && $("#recbody .reclayout:not(.solo)"); if (!lay) return;
@@ -1183,7 +1188,8 @@
     const role = roleOf(c.role_id);
     // the self-rated English only while the record is in screening (Kostya, 14 Dec 2026, on Maria Cecilia's card the day before her
     // proposal: "English: Conversational (LinkedIn form) for a candidate that comes to the last step"); Application keeps it
-    const facts = [c.id, roleName(c.role_id) + (isArchivedRole(role) ? " (archived)" : isClosedRole(role) ? " (earlier round)" : ""), c.sources, c.applied ? "applied " + fmt(c.applied) : "", c.location,
+    // (no record ID: Kostya, 14 Dec 2026, "SD-0007 - no need to show it on a card")
+    const facts = [roleName(c.role_id) + (isArchivedRole(role) ? " (archived)" : isClosedRole(role) ? " (earlier round)" : ""), c.sources, c.applied ? "applied " + fmt(c.applied) : "", c.location,
       c.english && reachedIdx(c) < stageIdx("interview booked") ? "English: " + c.english : ""].filter(Boolean);
     const links = [c.linkedin ? linkChip(c.linkedin, "LinkedIn") : "", ...appLinks(c), ...sentFileLinks(c), cvOpen(c, "chip link"),
       m && Number(m.size) > 0 ? `<a class="chip link" href="${API}worksample/${encodeURIComponent(c.id)}/file" target="_blank" rel="noopener" title="${h(m.filename || c.ws_file || "")}">Open work sample ↗</a>` : wsLink ? linkChip(wsLink, "Work sample") : "",
@@ -2349,8 +2355,9 @@
   // 14 Nov review: a click on the Now line, to select a time, folded the panel on every card, and the fold was remembered).
   function nextCallHtml(c, sheet) {
     const groups = sheetGroupsHtml(c, sheet, 0), day = sheetDay(sheet.title);
-    const eyebrow = sheet.filled ? "Latest call" : day && day < today() ? "Booked call · date passed" : "Next call";
-    return `<section class="callp" id="sec-next" aria-labelledby="callt"><div class="callhd"><span class="eyebrow${sheet.filled || eyebrow === "Next call" ? "" : " late"}">${eyebrow}</span>
+    // (Kostya, 14 Dec 2026: "next call > current step")
+    const eyebrow = sheet.filled ? "Latest step" : day && day < today() ? "Current step · date passed" : "Current step";
+    return `<section class="callp" id="sec-next" aria-labelledby="callt"><div class="callhd"><span class="eyebrow${sheet.filled || eyebrow === "Current step" ? "" : " late"}">${eyebrow}</span>
       <h3 class="callt" id="callt">${h(mdPlain(stepName(c, sheet.title)))}</h3></div>
       <div class="callb"><p class="callnow" id="callnow"${c.next_step ? "" : " hidden"} title="${h(nowText(c))}">${callNowHtml(c)}</p>${metaHtml(sheet.meta)}${groups ? `<div class="subps">${groups}</div>` : ""}</div></section>`;
   }
