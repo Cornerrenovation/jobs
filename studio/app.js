@@ -192,12 +192,17 @@
     .then(([docs, out, ntc]) => { if (Array.isArray(docs)) { tabs.week = docs.some((d) => d.slug === "this-week"); tabs.resources = docs.some((d) => d.slug === "resources"); }
       if (Array.isArray(out)) tabs.outreach = out.length > 0;
       if (ntcRows(ntc).length) tabs.notices = true; }));
-  const tabOk = (v) => v === "week" ? tabs.week : v === "outreach" || v === "templates" ? tabs.outreach || !!(state.boot && state.boot.admin) : v === "onboarding" ? !!((state.boot && state.boot.onboarding) || []).length
+  // Archived tabs (Kostya, 14 Dec 2026, "run your plan"): This week (frozen at the 14 Nov launch status; the Flight Deck has his week),
+  // Screening (no "Mark as sent" since Yana started on 16 Nov: she logs messages on the record), Outreach and Templates (the archived TA
+  // search's only). Hidden for every login, their code and data kept; a link to one goes to the login's home. Calibration is Kostya's
+  // check of the recruiter's calls against Claude's read, so his alone (and the robots').
+  const ARCHIVED_VIEWS = ["week", "screening", "outreach", "templates"];
+  const tabOk = (v) => ARCHIVED_VIEWS.includes(v) ? false : v === "calibration" ? !!state.boot && isBoss()
+    : v === "onboarding" ? !!((state.boot && state.boot.onboarding) || []).length
     : v === "notices" ? !!state.boot && has("notices") && (isAdmin() || tabs.notices)
     : v === "resources" ? !!state.boot && has("resources") && tabs.resources : VIEWS.includes(v);
-  // Where a login lands (a first visit, or a view it doesn't have: a saved or linked This week): its own onboarding plan while it has one,
-  // else This week where it reads it (Kostya, the robots), else Candidates
-  const home = () => ((state.boot && state.boot.onboarding) || []).some((p) => p.person_email === state.boot.who) ? "onboarding" : tabs.week ? "week" : "candidates";
+  // Where a login lands (a first visit, or a view it doesn't have): its own onboarding plan while it has one, else Candidates
+  const home = () => ((state.boot && state.boot.onboarding) || []).some((p) => p.person_email === state.boot.who) ? "onboarding" : "candidates";
   const showTabs = () => document.querySelectorAll("nav.views button[data-view]").forEach((b) => { if (b.dataset.view !== "onboarding") b.hidden = !tabOk(b.dataset.view); });
   async function loadBoot() {
     const [boot] = await Promise.all([api("bootstrap"), readTabs()]);
@@ -480,7 +485,7 @@
     // to where the login lands, in place of the address that asked for it.
     if (!d && slug === "this-week") { tabs.week = false; showTabs(); const v = home(); histReplace(null, "#" + v); return setView(v, true); }
     // Posts is reached from Checklists; its way back to This week only where that tab is
-    const back = slug === "posts" ? `<p class="crumbs"><button type="button" class="linkbtn" data-back="checklists">← Checklists</button>${tabs.week ? `<span class="muted"> · </span><button type="button" class="linkbtn" data-back="week">This week</button>` : ""}</p>` : "";
+    const back = slug === "posts" ? `<p class="crumbs"><button type="button" class="linkbtn" data-back="checklists">← Checklists</button>${tabOk("week") ? `<span class="muted"> · </span><button type="button" class="linkbtn" data-back="week">This week</button>` : ""}</p>` : "";
     // This week has a title and its dates, as the other views have (14 Nov live QA: it opened on "Right now", with no week on the page).
     // Once its Sunday has passed in São Paulo it is last week's page, and says the new one isn't there yet (Kostya, 23 Nov 2026: on Monday
     // the tab read "This week" over Mon 16 to Sun 22 Nov).
@@ -529,8 +534,26 @@
   }
 
   // ---------- pipeline: a vertical funnel with conversions ----------
+  // ---------- pipeline, weekly numbers (Kostya, 14 Dec 2026: Pipeline "as Yana's weekly numbers", target vs actual per stage) ----------
+  // Each search week by week against its targets, from the document weekly-numbers (07_Agents/studio/weekly_numbers.py, run by the daily
+  // check-in). It replaces the hand-filled "Week N actual" rows of the search log. A document whose content is a JSON block is read by docData.
+  const docData = async (slug) => { const d = await api("docs/" + slug, "GET", null, null).catch(() => null); if (!d || !d.html) return null;
+    const t = document.createElement("template"); t.innerHTML = d.html; const code = t.content.querySelector("pre > code.language-json");
+    try { return code ? JSON.parse(code.textContent) : null; } catch (e) { return null; } };
+  const dayMonth = (iso) => { const d = new Date(iso + "T12:00:00"); return d.getDate() + " " + d.toLocaleString("en-GB", { month: "short" }); };
+  const wkRange = (w) => `${dayMonth(w.mon)}–${dayMonth(w.sun)}${w.current ? " · so far" : ""}`;
+  function weeklyBlock(data, roleFilter) {
+    const list = ((data && data.searches) || []).filter((s) => (roleFilter === "all" || s.role === roleFilter) && (s.weeks || []).length);
+    return list.map((s) => `<div class="group"><span class="eyebrow">Weekly numbers · ${h(s.name)}</span>
+      <div class="tablewrap"><table class="weekly"><thead><tr><th>Week</th>${s.columns.map(([, l]) => `<th>${h(l)}</th>`).join("")}</tr></thead><tbody>${
+      s.weeks.map((w) => `<tr${w.current ? ' class="here"' : ""}><td class="nowrap"><b>Week ${w.n}</b><br><span class="muted small">${h(wkRange(w))}</span></td>${
+        s.columns.map(([k]) => { const [cum, add] = (w.values || {})[k] || [0, 0], tg = (w.targets || {})[k];
+          return `<td class="nowrap"><b>${cum}</b>${tg ? `<span class="muted"> / ${h(tg)}</span>` : ""}<br><span class="muted small">${add ? "+" + add : "–"}</span></td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
+      <p class="muted small">Since the search started on ${h(dayMonth(s.start))}, by each week's Sunday; under each number, that week's new ones${s.targets_from ? `; after the slash, the target from ${h(s.targets_from)}` : ""}.</p></div>`).join("");
+  }
   async function renderPipeline(view) {
     await need("candidates", "decisions", "screens");
+    const weekly = await docData("weekly-numbers");
     const list = state.candidates.filter(inRole);
     const isClosed = (c) => CLOSED.includes(c.stage) || isClosedRole(roleOf(c.role_id));  // an earlier round is closed as a whole
     const active = list.filter((c) => !isClosed(c));
@@ -577,8 +600,8 @@
     const referred = list.filter((c) => (c.referred_by || "").trim());
     const bountyTable = referred.length ? table(["Candidate", "Role", "Referred by", "Stage", "Hired on", "Bounty", "Bounty due"], referred.map((c) =>
       `<tr class="clickable" data-id="${h(c.id)}"><td><span class="name">${h(c.name)}</span></td><td>${h(roleName(c.role_id))}</td><td>${h(c.referred_by)}</td><td>${pill(statusOf(c))}</td><td>${h(fmt(c.hired_at))}</td><td>${c.bounty ? h(c.bounty) : '<span class="muted">not set yet</span>'}</td><td>${c.bounty_due ? (c.bounty_due <= today() ? `<b>${h(fmt(c.bounty_due))} · due</b>` : h(fmt(c.bounty_due))) : '<span class="muted">at hire + 90 days</span>'}</td></tr>`)) : "";
-    view.innerHTML = head("Pipeline", "Each stage counts everyone who reached it or went further. Closed candidates sit in their own row and don't count against the conversions. The weakest step is judged only on people whose outcome there is known. Click a stage to see who is there now.", roleSeg()) +
-      `<div class="strip four">${strip.map(([v, t]) => `<div class="kpi"><b>${h(v)}</b><span>${h(t)}</span></div>`).join("")}</div>
+    view.innerHTML = head("Pipeline", "Week by week against the targets, then where everyone is now", roleSeg()) + weeklyBlock(weekly, state.roleFilter) +
+      `<span class="eyebrow">Where everyone is now</span><p class="muted small">Each stage counts everyone who reached it or went further. Closed candidates sit in their own row and don't count against the conversions. The weakest step is judged only on people whose outcome there is known. Click a stage to see who is there now.</p><div class="strip four">${strip.map(([v, t]) => `<div class="kpi"><b>${h(v)}</b><span>${h(t)}</span></div>`).join("")}</div>
       <div class="funnel">${rows}
       <div class="stage closedrow"><button type="button" class="stagerow" data-toggle="Closed" aria-expanded="${!!state.open.Closed}"><span class="sname">Closed<small>rejected, withdrawn, not now, pool, earlier rounds</small></span><span class="sbar"></span><span class="snum">${closed.length}</span><span class="sconv"></span></button>
         ${state.open.Closed ? `<div class="stagelist">${closed.length ? closed.map((c) => `<button type="button" class="srow" data-id="${h(c.id)}"><span class="name">${h(c.name)}</span><span class="muted">${h(roleName(c.role_id))}</span>${pill(isClosedRole(roleOf(c.role_id)) && !CLOSED.includes(c.stage) ? "got to " + stageWord(c.stage) : statusOf(c) + " · " + groupOf(c))}</button>`).join("") : '<p class="muted">Nobody closed yet.</p>'}</div>` : ""}</div></div>
@@ -2719,8 +2742,29 @@
   }
 
   // ---------- calibration, part 2: how close the scorers are, per pair, across candidates ----------
+  // ---------- calibration, week by week (Kostya, 14 Dec 2026: "run every week to sync yana's reads and claude's and see if the accuracy
+  // is improving") ----------
+  // From the document calibration-weekly (07_Agents/studio/calibration_weekly.py, run every Monday by the calibration-weekly task; Kostya's
+  // and the robots' only): per search, each week's same-call share by the week of the person's latest call, the misses and noise, who made
+  // the calls, the rules Claude read with, and the run's reading of the different calls; then last week's different calls, both reasons.
+  function calWeeklyBlock(data) {
+    const pct = (x, n) => n ? Math.round(100 * x / n) + "%" : "–";
+    return ((data && data.searches) || []).filter((s) => (s.weeks || []).length).map((s) => {
+      const off = s.different_last_week || [], unread = s.unread || [];
+      return `<div class="group"><span class="eyebrow">Week by week · ${h(s.name)}</span>
+        <div class="tablewrap"><table class="weekly"><thead><tr><th>Week</th><th>Same call</th><th>Misses</th><th>Noise</th><th>Calls by</th><th>What explains it</th></tr></thead><tbody>${
+        s.weeks.map((w) => `<tr${w.current ? ' class="here"' : ""}><td class="nowrap"><b>${h(wkRange(w))}</b></td>
+          <td class="nowrap"><b>${pct(w.same, w.decided)}</b><br><span class="muted small">${w.same} of ${w.decided}</span></td><td>${w.misses}</td><td>${w.noise}</td>
+          <td class="nowrap">${Object.entries(w.by || {}).map(([p, [n]]) => `${h(p)} ${n}`).join("<br>")}<br><span class="muted small">${Object.entries(w.rules || {}).map(([v, n]) => `${h(v)} ${n}`).join(" · ")}</span></td>
+          <td>${w.note ? h(w.note) : '<span class="muted">–</span>'}</td></tr>`).join("")}</tbody></table></div>
+        ${off.length ? `<details class="group"><summary class="eyebrow">Different calls, week of ${h(dayMonth(s.last_week))} · ${off.length}</summary>${table(["Candidate", "Claude", "Call", "Reason"], off.map((x) =>
+          `<tr class="clickable" data-id="${h(x.id)}"><td><span class="name">${h(x.name)}</span></td><td>${callPill(x.claude)}<br><span class="muted small">${h(x.why)}</span></td><td>${callPill(x.call)}<br><span class="muted small">${h(x.by)}</span></td><td>${h(x.reason) || '<span class="muted">no reason</span>'}</td></tr>`))}</details>` : ""}
+        ${unread.length ? `<p class="muted small">Called, not read by Claude yet: ${unread.map((x) => h(x.name)).join(", ")}. The Monday run reads each one that has a CV or a profile.</p>` : ""}</div>`; }).join("") +
+      (data ? `<p class="muted small">Same call: Claude's read and the person's latest call agree, counted in the week of that call. Misses: the person's Shortlist that Claude held or declined. Noise: Claude's Shortlist the person declined.</p>` : "");
+  }
   async function renderCalibration(view) {
     await need("candidates", "cards");
+    const weekly = await docData("calibration-weekly");
     const all = state.cards || [], groups = {};
     const practice = all.filter((k) => k.hindsight), cards = all.filter((k) => !k.hindsight);  // after-the-outcome cards can't be blind
     cards.forEach((k) => { (groups[k.candidate_id + "|" + k.stage] = groups[k.candidate_id + "|" + k.stage] || []).push(k); });
@@ -2747,7 +2791,8 @@
     const cname = (id) => (state.candidates.find((x) => x.id === id) || {}).name || id;
     const stageName = (cid, st) => { const r = rubricOf((state.candidates.find((x) => x.id === cid) || {}).role_id); return r ? ((r.stages.find(([x]) => x === st) || [st, st])[1]) : st; };
     const focus = list[0];
-    view.innerHTML = head("Calibration", "Two checks. Triage: Claude's call against the person's call on the same record, per role and scorecard version. Interviews: how close the scorers are on the same interview, criterion by criterion; a gap over one point is flagged, and only cards saved before the outcome was known count. Together they are the evidence for handing a step over to the AI recruiter.") +
+    view.innerHTML = head("Calibration", "Claude's read against the recruiter's call, week by week. Below: by scorecard version, and the interview scorecards") +
+      calWeeklyBlock(weekly) + `<h3 class="parthead">By scorecard version</h3><p class="muted small">Two checks. Triage: Claude's call against the person's call on the same record, per role and scorecard version. Interviews: how close the scorers are on the same interview, criterion by criterion; a gap over one point is flagged, and only cards saved before the outcome was known count. Together they are the evidence for handing a step over to the AI recruiter.</p>` +
       triageBlock() + `<h3 class="parthead">Interview scorecards</h3><div class="strip four">${[[cards.length, "scorecards"], [cards.filter((k) => k.scorer === "ai").length, "AI recruiter drafts"], [cards.filter((k) => k.kind === "human").length, "people's cards"], [gapsList.length, "gaps over one point"]].map(([v, t]) => `<div class="kpi"><b>${h(v)}</b><span>${h(t)}</span></div>`).join("")}</div>
       <div class="group"><span class="eyebrow">Scorer pairs</span>${list.length ? table(["Pair", "Shared cards", "Criteria compared", "Within 1 point", "Exact", "Mean difference", "Must-pass agree", "Decision agree"], list.map((p) =>
         `<tr><td><span class="name">${h(scorerName(p.b))} vs ${h(scorerName(p.a))}</span>${p.fromDraft ? `<br><span class="muted small">${p.fromDraft} of ${p.cards} started from the AI draft</span>` : ""}</td><td>${p.cards}</td><td>${p.n}</td><td>${pct(p.within, p.n)}</td><td>${pct(p.exact, p.n)}</td><td>${p.n ? (p.abs / p.n).toFixed(2) : "–"}</td><td>${p.mustN ? `${p.mustAgree} of ${p.mustN}` : "–"}</td><td>${p.decN ? `${p.decAgree} of ${p.decN}` : "–"}</td></tr>`))
@@ -3094,11 +3139,14 @@
     const notes = {}; b.role_steps.forEach((rs) => { notes[rs.role_id + "~" + rs.step_id] = rs; });
     const phases = []; steps.forEach((s) => { let p = phases.find((x) => x.key === s.phase); if (!p) { p = { key: s.phase, title: s.phase_title, steps: [] }; phases.push(p); } p.steps.push(s); });
     const chipFor = (l) => l.target === "#posts" ? `<button type="button" class="chip link" data-posts>${h(l.label)}</button>`
+      : /^#[a-z]+$/.test(l.target) ? `<a class="chip link" href="${h(l.target)}">${h(l.label)}</a>`
       : l.target.startsWith("doc:") ? `<button type="button" class="chip link" data-doc="${h(l.target.slice(4))}">${h(l.label)}</button>`
       : `<a class="chip link" href="${h(l.target.startsWith("art:") ? "https://claude.ai/artifact/" + l.target.slice(4) : l.target)}" target="_blank" rel="noopener">${h(l.label)}</a>`;
     // A new search is Kostya's or the robots' (23 Nov 2026), as is who runs one (roleForm)
     const boss = isBoss();
-    view.innerHTML = head("Checklists", `The ${total} steps every search follows, one list per role`, boss ? `<button type="button" class="btn" id="newsearch">New search</button>` : "") +
+    // The steps are the sourcing skill's process (Kostya, 14 Dec 2026: "for checklists let's use the process in the SKILL"), synced by
+    // 07_Agents/studio/steps_sync.py from checklist_steps.json
+    view.innerHTML = head("Checklists", `The ${total} steps every search follows, from the sourcing skill. One list per search`, boss ? `<button type="button" class="btn" id="newsearch">New search</button>` : "") +
       `<div class="cards">${shown.map((r) => `<button type="button" class="rcard" data-role="${h(r.id)}" aria-pressed="${r.id === state.role}">${pill(r.state === "live" ? "Live" : r.state === "pool" ? "Quiet pool" : r.state || "planned", r.state === "live" ? "ok" : r.state === "pool" ? "warn" : "")}<span class="cname">${h(r.short)}</span><span class="muted small">Owner · ${h(r.owner || "–")}</span><span class="bar"><span style="width:${Math.round(100 * count(r.id) / total)}%"></span></span><span class="mono muted"><b>${count(r.id)}</b> / ${total}</span></button>`).join("")}</div>
       ${closedCount ? `<p class="small"><button type="button" class="linkbtn" id="toggleclosed">${state.showClosed ? "Hide" : "Show"} earlier rounds (${closedCount})</button></p>` : ""}
       ${role ? `<div class="rolebar"><div class="rtabs">${shown.map((r) => `<button type="button" class="rtab" data-role="${h(r.id)}" aria-pressed="${r.id === state.role}">${h(r.short)}<b>${count(r.id)}</b></button>`).join("")}</div>${seg("filter", [["all", "All"], ["open", "Open"], ["done", "Done"]], state.filter)}</div>

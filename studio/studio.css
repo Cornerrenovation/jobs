@@ -1139,3 +1139,6 @@ table.restable a.name:hover{text-decoration:underline}
 .rescase p{margin:0}
 .rescase .tablewrap.resrows{margin-top:0}
 .rescase table.restable.calls{min-width:480px}
+/* Weekly numbers (Pipeline) and calibration week by week (14 Dec 2026): numbers on top of their small lines, headers may wrap */
+table.weekly td{vertical-align:top}
+table.weekly th{white-space:normal;min-width:64px;vertical-align:bottom}
