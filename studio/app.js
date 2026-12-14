@@ -1429,20 +1429,6 @@
   // steps, marks and carried edits still find them.
   function stepGate(c) {
     if (!isOpen(c.id)) return;
-    // 1 · Screening folded to one line once the record is past the intro call (Kostya's points on Maria Cecilia's card, 14 Dec 2026: the
-    // screening calls and their 20 Nov reasons are history at her proposal); a click opens it, and a call typed or refused there keeps it open
-    const sli = $("#dstep-screening");
-    if (sli && sli.parentNode) {
-      const fold = reachedIdx(c) >= stageIdx("interview done") && !blindNow(c) && !state.dOpen[`${c.id}|screening`] && !sli.querySelector("[data-dmark].bad, [data-dmark].warn");
-      let row = sli.parentNode.querySelector(":scope > .dfoldrow");
-      if (fold) {
-        const rs = reasonsOf(c), calls = rs ? rs.filter((r) => r.call).map((r) => `${firstName(r.by)}: ${r.call}`) : c.your_call ? [`${callBy(c) ? firstName(callBy(c)) + ": " : ""}${c.your_call}`] : [];
-        if (!row) { row = document.createElement("li"); row.className = "dstep dfoldrow"; sli.before(row); }
-        row.innerHTML = `<button type="button" class="dlater" data-dunfold aria-expanded="false" title="Show the screening calls and reasons"><span class="lbl">1 · Screening</span><span class="muted small">${h(calls.join(" · ") || "no call")} · show</span></button>`;
-        row.querySelector("[data-dunfold]").addEventListener("click", () => { state.dOpen[`${c.id}|screening`] = true; stepGate(c); const b = $("#dstep-screening button:not([hidden])"); if (b) b.focus(); });
-        sli.hidden = true;
-      } else { if (row) row.remove(); sli.hidden = false; }
-    }
     for (const [step, from] of [["interview", "messaged"], ["second", "interview done"]]) {
       const li = $("#dstep-" + step); if (!li) continue;
       // a closed record keeps a step it reached (a No after the interview goes in 2 · Interview, also once Rejected is set: review, 14 Dec),
@@ -1557,9 +1543,7 @@
       // text added after what the field holds (an Add that matched this record: its new application in Notes)
       for (const [k, v] of Object.entries(edits.append || {})) { const el = f.elements[k]; if (!el || el instanceof RadioNodeList || !v) continue; el.value = el.value.trim() ? `${el.value.trimEnd()}\n\n${v}` : v; if (el.tagName === "TEXTAREA") fitArea(el); }
       // (a viewer with no screening row of their own on this record, D2, gets no call carried)
-      if (edits.fields && ("your_call" in edits.fields || "your_reason" in edits.fields) && f.elements.your_call) {
-        state.dOpen[`${c.id}|screening`] = true; stepGate(c);  // (a folded 1 · Screening opens for the call carried to it)
-        press(f, "yourcall", f.elements.your_call.value); show("screening", true); }
+      if (edits.fields && ("your_call" in edits.fields || "your_reason" in edits.fields) && f.elements.your_call) { press(f, "yourcall", f.elements.your_call.value); show("screening", true); }
       // (a carried Notes text opens its fold, so what is still to be saved is in sight)
       const nfold = f.querySelector("details.notesfold");
       if (nfold && ("notes" in (edits.fields || {}) || (edits.append || {}).notes)) { nfold.open = true; const p = nfold.querySelector(".notesprev"); if (p && f.elements.notes) p.textContent = oneLine(f.elements.notes.value).slice(0, 140); }
@@ -3097,8 +3081,6 @@
     const f = $("#cform"), nf = f && f.querySelector("details.notesfold"), what = f && f._what ? f._what() : [];
     if (nf && !nf.open && what.includes("Notes")) nf.open = true;
     Object.entries(DSTEPS).forEach(([step, label]) => { const li = $("#dstep-" + step); if (li && what.includes(label)) li.hidden = false; });
-    const cid = $("#recdlg").dataset.cid, c = cid && state.candidates && state.candidates.find((x) => x.id === cid);
-    if (c && what.includes("1 · Screening")) { state.dOpen[`${c.id}|screening`] = true; stepGate(c); }
   }
   // Close and Escape on a record opened from the list go back through its history entry, so they end where Back does (follow keeps the
   // list as it is); a record opened from a link leaves the address at the list
