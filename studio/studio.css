@@ -1183,3 +1183,18 @@ table.weekly th{white-space:normal;min-width:64px;vertical-align:bottom}
 .ovprep p{margin:0 0 8px;font-size:14px;line-height:1.5}
 /* the playbook's phase headings between its rows (42 steps since the merge, 14 Dec 2026) */
 .restable.play tr.resphase th{padding-top:16px;text-align:left}
+/* (14 Dec 2026, Kostya's second look at the panel) A step's fold line stays as its header: "+" folded, "–" open, a click folds it again;
+   the step's own label hides under it */
+button.dlater[aria-expanded="true"]::after{content:"–"}
+.decision .dstep.under>.lbl:first-child{display:none}
+.decision .dfoldrow+.dstep.under{padding-top:2px}
+/* the reader's own call row has no name: the control, then the reason */
+@container dpanel (min-width:600px){.decision .drow.dmine{grid-template-columns:max-content minmax(0,1fr) max-content}}
+/* every box in the panel at the size of its other fields (the reason read 15px beside the 13px stage, buttons and Notes) */
+.decision textarea,.decision input:not([type=hidden]){font-size:13px;line-height:1.5}
+/* Scores so far: the Overview's own rows, a step per row, its scorers' numbers on the right */
+.ovscorebox .ovhead{padding:14px 16px 6px}
+.ovscorebox .ovhead .lbl{display:block;margin:0}
+.ovscorebox .ovrow{align-items:center}
+.ovsc{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 16px;margin-left:auto;font-size:14px;color:var(--muted)}
+.ovsc b{color:var(--ink);font-weight:600;margin-left:4px}
