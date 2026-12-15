@@ -2080,7 +2080,8 @@
       // (no "not made yet" row: the Current step says whose call is next)
       const open = may && !mine && none, note = "";
       const add = may && !mine && !open ? `<button type="button" class="linkbtn small dadd" data-dadd="screening">Add a call</button>` : "";
-      return `${label}${note}${shown.filter((r) => r.by !== me).map(line).join("")}${mine ? line(mine) : ""}${claudeRow}${add}${may ? pastNote(open) + editRow(mine && mine.call, mine && mine.reason, open) : ""}`;
+      // (the reader's own row edits in its own place, before Claude's: under Claude's row it read as Claude's call; 14 Dec 2026)
+      return `${label}${note}${shown.filter((r) => r.by !== me).map(line).join("")}${mine ? line(mine) : ""}${add}${may ? pastNote(open) + editRow(mine && mine.call, mine && mine.reason, open) : ""}${claudeRow}`;
     }
     // an older Worker, or a new record: the record's one call and reason, as before (Change on someone else's only for whoever makes calls here).
     // A new record's call row is for whoever makes calls on its search, as on a record (D2; 23 Nov, third review: the Add form gave it to
@@ -2092,8 +2093,8 @@
     // (no "<name> makes this call." or "not made yet": Kostya, 14 Dec 2026)
     void caller;
     const note = made && by && by !== me && may ? `<span class="dnote" data-dnote hidden>Saving replaces ${h(firstName(by))}'s call.</span>` : "";
-    return `${label}${made ? roLine("screening", by ? (id ? firstName(by) : `${firstName(by)}'s call`) : "Call", c.your_call, c.your_reason, "", !may ? "" : by && by !== me ? "Change" : "Edit") : ""}${note}${claudeRow}
-      ${may ? pastNote(!made) + editRow(c.your_call, c.your_reason, !made) : ""}`;
+    return `${label}${made ? roLine("screening", by ? firstName(by) : "Call", c.your_call, c.your_reason, "", !may ? "" : by && by !== me ? "Change" : "Edit") : ""}${note}
+      ${may ? pastNote(!made) + editRow(c.your_call, c.your_reason, !made) : ""}${claudeRow}`;
   }
   // 2 · Interview from the first interview's booking on, 3 · Second interview from the test assignment on; before that one quiet line, with
   // "Decide now" on an open record for when the stage lags behind what happened (14 Nov review: the two steps took 500px of the panel on
