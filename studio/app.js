@@ -341,6 +341,18 @@
     return `<select name="stage">${ORDER.includes(cur) || CLOSED.includes(cur) ? "" : `<option value="${h(cur)}" selected>${h(cur)}</option>`}${
       groups.map(([g, st]) => `<optgroup label="${h(g)}">${st.map(opt).join("")}</optgroup>`).join("")}</select>`;
   }
+  // The card's one forward move (14 Dec 2026, Kostya: "'Decisions and next step' - just do this NORMALLY. use something from your tools"):
+  // the stage after this one, as Workable's "Move to [next stage]" and Lever's Advance have it. By search where its path differs: Project
+  // Manager through the screen call and from it to the test (D1's moves, 5 of 7; Yana to confirm), sales designers from the first interview
+  // to the role-play and the proposal (their 2nd interview stages; no test). Change stage covers any other path.
+  const NEXT = { confirmed: "interview booked", messaged: "interview booked", replied: "interview booked", "screen booked": "screen done", "screen done": "interview booked",
+    "interview booked": "interview done", "interview done": "work sample", "work sample": "2nd interview booked", "2nd interview booked": "2nd interview done",
+    "2nd interview done": "references", references: "offer", offer: "hired" };
+  const NEXT_BY = { pm: { confirmed: "screen booked", messaged: "screen booked", replied: "screen booked", "screen done": "work sample" }, sd: { "interview done": "2nd interview booked" } };
+  const nextStage = (c) => { const s = c.stage || "applied"; return (NEXT_BY[familyOf(roleOf(c.role_id))] || {})[s] || NEXT[s] || ""; };
+  // The button's words, all from STATUS and FUNNEL: a done stage by its status ("1st interview done"), else "Move to <its funnel step>"
+  const moveLabel = (s) => s === "hired" ? "Mark hired" : ["screen done", "interview done", "2nd interview done"].includes(s) ? STATUS[s]
+    : `Move to ${(FUNNEL.find(([, st]) => st[0] === s) || [stageLabel(s)])[0]}`;
   // Passed at least one stage: shortlisted (a person's call) or got as far as the shortlist or further, in any round.
   const passedStage = (c) => c.your_call === "Shortlist" || reachedIdx(c) >= stageIdx("confirmed");
   const sourceOf = (c) => (c.referred_by || "").trim() ? "Referral" : ((c.sources || "").split(/[,;·]/)[0].trim() || "Not recorded");
@@ -443,9 +455,24 @@
     forget();
     await render(true);
   }
-  setInterval(() => refresh(false), 60000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(true); });
-  window.addEventListener("focus", () => refresh(true));
+  // A new release of the app itself (Kostya, 14 Dec 2026: a tab left open still showed a card from before its redesign): the page reloads
+  // at the first quiet moment, no record or form open, no field in use, nothing unsaved, so every login runs the newest app unasked
+  const APP_V = (((document.querySelector('script[src*="app.js"]') || {}).src || "").match(/[?&]v=(\d+)/) || [])[1] || "";
+  let appCheck = 0;
+  async function appFresh() {
+    if (!APP_V || document.hidden || Date.now() - appCheck < 55000) return;
+    appCheck = Date.now();
+    let v = "";
+    try { v = ((await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text()).match(/app\.js\?v=(\d+)/) || [])[1] || ""; } catch (e) { return; }
+    if (v && v !== APP_V) { if (!document.hidden && !editing() && !busy && !unsavedAnywhere()) location.reload(); else appCheck = 0; }
+  }
+  // anything typed and not saved, on a card or in a person's tab (a call, a comment, an answer's score), as the page's leave check reads it
+  // (review, 14 Dec: a typed onboarding call or a folded comment reloaded away)
+  const unsavedAnywhere = () => unsavedParts().length > 0 || Object.keys(state.onbCall).some(onbCallDirty)
+    || Object.values(state.onbDraft).some((v) => String(v || "").trim()) || Object.keys(state.onbScore).length > 0;
+  setInterval(() => { refresh(false); appFresh(); }, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(true); appFresh(); } });
+  window.addEventListener("focus", () => { refresh(true); appFresh(); });
 
   // Shared pieces
   const head = (title, sub, right) => `<div class="viewhead"><div><h2>${h(title)}</h2>${sub ? `<div class="sub">${sub}</div>` : ""}</div>${right || ""}</div>`;
@@ -868,9 +895,9 @@
   // reads it and sends it to Studio, signed in as she is (POST files/<ID>/add); Studio saves it in hello@'s Drive and puts the link in
   // Files they sent. A file named as a CV is saved as a CV, whatever the kind picked.
   const FILE_ADD_MAX = 25 * 1048576;
-  const fileAddHtml = (c) => `<form class="links wsform fileadd" data-fileadd="${h(c.id)}"><span class="lbl">Add a file they sent</span>
+  const fileAddHtml = (c) => `<form class="links wsform fileadd" data-fileadd="${h(c.id)}"><span class="lbl">Add a file</span>
         <div class="wsrow"><input type="file" name="file" multiple aria-label="File they sent"><select name="kind" aria-label="Kind of file"><option value="Portfolio">Portfolio</option><option value="CV">CV</option><option value="Other">Other</option></select><button type="button" class="btn small" data-fileact="add">Add</button></div>
-        <span class="saved" data-fileaddsaid>Download it from LinkedIn, then choose it here or drop it on this row. It goes to hello@'s Drive and onto this card.</span></form>`;
+        <span class="saved" data-fileaddsaid></span></form>`;
   function bindFileAdd(c) {
     const f = document.querySelector(`#recbody form[data-fileadd="${CSS.escape(c.id)}"]`);
     if (!f || f.dataset.bound) return;
@@ -943,8 +970,8 @@
   function firstLinesHtml(c) {
     const rows = parseLines(c.first_lines);
     if (!rows.length) return "";
-    return `<div class="firstlines"><span class="lbl">First lines, word for word from the CV</span><ul class="roles">${rows.map((r) => r.tag
-      ? `<li>${tagPill(r.tag)}<div class="rbody"><div class="rhead"><span class="etitle">${h(r.title)}</span>${r.employer ? ` <span class="muted">·</span> <span class="eorg">${h(r.employer)}</span>` : ""}${r.dates ? ` <span class="cmeta">${h(r.dates)}</span>` : ""}</div>${r.line && r.line !== "(no bullet)" ? `<q>${h(r.line)}</q>` : `<span class="muted small">No line under this role</span>`}</div></li>`
+    return `<div class="firstlines"><span class="lbl">From the CV</span><ul class="roles">${rows.map((r) => r.tag
+      ? `<li>${tagPill(r.tag)}<div class="rbody"><div class="rhead"><span class="etitle">${h(r.title)}</span>${r.employer ? ` <span class="muted">·</span> <span class="eorg">${h(r.employer)}</span>` : ""}${r.dates ? ` <span class="cmeta">${h(r.dates)}</span>` : ""}</div>${r.line && r.line !== "(no bullet)" ? `<q>${h(r.line)}</q>` : ""}</div></li>`
       : `<li>${tagPill("")}<div class="rbody">${h(r.head)}</div></li>`).join("")}</ul></div>`;
   }
   // The CV as data (cv_struct, 27 Oct): the file and its link, the roles newest first, then languages, education and portfolio.
@@ -956,13 +983,13 @@
     const cvLinks = urlsIn(c.cv).filter((u) => /linkedin\.com\/hiring\/applicants|drive\.google\.com|docs\.google\.com/.test(u));
     // Kostya, 27 Oct: every Brand & Content and TA Shortlist and Hold (his, or Claude's he hasn't called) gets Open CV
     const owed = !c.cv_file && ["bc", "ta"].includes(familyOf(roleOf(c.role_id))) && (["Shortlist", "Hold"].includes(c.your_call) || (!c.your_call && ["Shortlist", "Hold"].includes(c.agent_call)));
-    if (!d && !c.first_lines && !cvLinks.length && !c.cv_file && !owed) return "";
+    void owed;  // (no "added at the next robot run" note: plain card, 14 Dec 2026)
+    if (!d && !c.first_lines && !cvLinks.length && !c.cv_file) return "";
     // A robot once wrote a lone string where a list belongs (30 Oct: "portfolio" as text kept nine records from opening), so take either
     const list = (x) => (Array.isArray(x) ? x : x ? [x] : []);
     const roles = list(d && d.roles).filter((r) => r && typeof r === "object"), portfolio = list(d && d.portfolio).map(String);
     return `<div class="cvblock"><div class="cvhead"><span class="lbl">CV</span>${d && d.file ? `<span class="cmeta">${h(d.file)}</span>` : ""}<div class="chips">${cvOpen(c)}${cvLinks.map((u) => linkChip(u)).join("")}</div></div>
-      ${owed ? `<p class="muted small">Open CV is added at the next robot run: 14:00 daily, and 17:00 and 20:00 on weekdays.</p>` : ""}
-      ${roles.length ? `<ul class="roles">${roles.map((r) => `<li>${tagPill(r.when === "earlier" ? "" : r.when)}<div class="rbody"><div class="rhead"><span class="etitle">${h(r.title)}</span>${r.employer ? ` <span class="muted">·</span> <span class="eorg">${h(r.employer)}</span>` : ""}${r.dates ? ` <span class="cmeta">${h(r.dates)}</span>` : ""}</div>${r.what ? (r.when === "earlier" ? `<span class="small">${h(r.what)}</span>` : `<q>${h(r.what)}</q>`) : r.when !== "earlier" ? `<span class="muted small">No line under this role in the CV</span>` : ""}</div></li>`).join("")}</ul>`
+      ${roles.length ? `<ul class="roles">${roles.map((r) => `<li>${tagPill(r.when === "earlier" ? "" : r.when)}<div class="rbody"><div class="rhead"><span class="etitle">${h(r.title)}</span>${r.employer ? ` <span class="muted">·</span> <span class="eorg">${h(r.employer)}</span>` : ""}${r.dates ? ` <span class="cmeta">${h(r.dates)}</span>` : ""}</div>${r.what ? (r.when === "earlier" ? `<span class="small">${h(r.what)}</span>` : `<q>${h(r.what)}</q>`) : ""}</div></li>`).join("")}</ul>`
         : firstLinesHtml(c)}
       ${d && (d.languages || d.education || portfolio.length || d.other) ? `<dl class="qa">${d.languages ? `<dt>Languages</dt><dd>${h(d.languages)}</dd>` : ""}${d.education ? `<dt>Education</dt><dd>${h(d.education)}</dd>` : ""}${portfolio.length ? `<dt>Portfolio</dt><dd>${portfolio.map((u) => /^https?:/.test(u) ? linkChip(u) : h(u)).join(" ")}</dd>` : ""}${d.other ? `<dt>Also</dt><dd class="long">${h(d.other)}</dd>` : ""}</dl>` : ""}</div>`;
   }
@@ -1001,8 +1028,7 @@
     return `<div class="scr"><span class="lbl">Screening answers</span>
       ${s.qa.length ? `<dl class="qa">${s.qa.map(([q, a]) => `<dt>${h(q)}</dt><dd${a.length > 120 ? ' class="long"' : ""}>${h(a)}</dd>`).join("")}</dl>` : ""}
       ${s.notes.length ? `<dl class="qa">${s.notes.map(([l, v]) => l ? `<dt>${h(l)}</dt><dd${v.length > 120 ? ' class="long"' : ""}>${h(v)}</dd>` : `<dd class="plain">${h(v)}</dd>`).join("")}</dl>` : ""}
-      ${s.exp.length ? `<div class="exp"><span class="lbl">Experience on the application</span><ul>${s.exp.map(expRow).join("")}</ul></div>` : ""}
-      ${s.match || s.resume ? `<p class="cmeta">${s.resume ? "Resume attached on LinkedIn. " : ""}${s.match ? `LinkedIn's own match: ${h(s.match)} (LinkedIn's score against the post, not used for the call).` : ""}</p>` : ""}</div>`;
+      ${s.exp.length ? `<div class="exp"><span class="lbl">Experience</span><ul>${s.exp.map(expRow).join("")}</ul></div>` : ""}</div>`;  // (no LinkedIn match line: plain card, 14 Dec 2026)
   }
   const kindOf = (d, r) => d.kind === "knockout" ? (r.result === "met" ? ["passes", "ok"] : r.result === "not met" ? ["fails", "bad"] : ["unclear", "warn"])
     : d.kind === "minus" ? (r.result === "met" ? ["red flag", "bad"] : r.result === "not met" ? ["no", ""] : ["unclear", "warn"])
@@ -1024,38 +1050,37 @@
     if (!c.agent_call && !res.length) return "Not read yet";
     const of = (kind) => defs.filter((d) => d.kind === kind), n = (list, result) => list.filter((d) => (resultOf(d) || {}).result === result).length;
     const ko = of("knockout"), plus = of("plus"), flags = n(of("minus"), "met");
-    const unclear = ko.filter((d) => { const r = resultOf(d); return r && r.result !== "met" && r.result !== "not met"; }).length;  // the section's "unclear" pills
-    // and the section's "not checked" ones (23 Nov audit: "knockouts 0 failed of 4" over four not checked read as four passed)
-    const unchecked = (list) => { const k = list.filter((d) => !resultOf(d)).length; return k ? `, ${k} not checked` : ""; };
-    return [c.agent_call || "No call yet", c.confidence ? c.confidence.toLowerCase() : "",
-      ko.length ? `knockouts ${n(ko, "not met")} failed of ${ko.length}${unclear ? `, ${unclear} unclear` : ""}${unchecked(ko)}` : "",
-      plus.length ? `markers ${n(plus, "met")} of ${plus.length}${unchecked(plus)}` : "", flags ? `${flags} red flag${flags > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
+    // (plain, as the read itself: "Hold · 1 of 4 knockouts pass, 3 unclear · 2 of 3 pluses", 14 Dec 2026)
+    const unclear = ko.filter((d) => { const r = resultOf(d); return !r || (r.result !== "met" && r.result !== "not met"); }).length;
+    return [c.agent_call || "No call yet",
+      ko.length ? `${n(ko, "met")} of ${ko.length} knockouts pass${unclear ? `, ${unclear} unclear` : ""}` : "",
+      plus.length ? `${n(plus, "met")} of ${plus.length} pluses` : "", flags ? `${flags} red flag${flags > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
   }
   function readBlock(c) {
-    if (blindNow(c)) return `<div class="readhead"><h3 class="muted">Hidden until the call is saved</h3><span class="cmeta">${h(c.calib_batch)}</span></div>
-      <p class="muted small">This record is in a blind calibration batch: open the CV, set the CV check and the call with a reason, and save. Claude's call shows after that and counts toward the agreement on the Calibration tab.</p>`;
-    const { res, defs, last, resultOf } = readModel(c);
-    const row = (d) => { const r = resultOf(d); if (!r) return `<li class="crow"><span class="pill">not checked</span><div class="cbody"><span class="clabel">${h(d.label)}</span></div></li>`;
-      const [word, kind] = kindOf(d, r); return `<li class="crow"><span class="pill ${kind}">${h(word)}</span><div class="cbody"><span class="clabel">${h(d.label)}</span>${r.evidence ? `<span class="ev">${h(r.evidence)}</span>` : ""}${r.field ? `<span class="cmeta">From ${h(r.field)}</span>` : ""}</div></li>`; };
-    const ko = defs.filter((d) => d.kind === "knockout"), plus = defs.filter((d) => d.kind === "plus"), minus = defs.filter((d) => d.kind === "minus"), other = defs.filter((d) => !["knockout", "plus", "minus"].includes(d.kind));
+    if (blindNow(c)) return `<p class="muted">Claude's read shows after your call is saved.</p>`;
+    // Plain (Kostya, 14 Dec 2026, on PM-0334's card: the version line "why is it here?", the criteria "clarity is zero", the closing note
+    // "is it invented AI language? then never use it here"): each criterion by its short name (its full wording on hover) with the words it
+    // rests on, only knockouts, pluses and red flags (a recorded criterion such as pay is not a screening read), no version line, no note.
+    const { res, defs, resultOf } = readModel(c);
+    const row = (d) => { const r = resultOf(d); if (!r) return `<li class="crow"><span class="pill">unclear</span><div class="cbody"><span class="clabel" title="${h(d.label)}">${h(critName(d))}</span></div></li>`;
+      const [word, kind] = kindOf(d, r); return `<li class="crow"><span class="pill ${kind}">${h(word)}</span><div class="cbody"><span class="clabel" title="${h(d.label)}">${h(critName(d))}</span>${r.evidence ? `<span class="ev">${h(r.evidence)}</span>` : ""}</div></li>`; };
+    const ko = defs.filter((d) => d.kind === "knockout"), plus = defs.filter((d) => d.kind === "plus"), minus = defs.filter((d) => d.kind === "minus");
     const count = (list, pred) => list.filter((d) => { const r = resultOf(d); return r && pred(r); }).length;
     // Knockouts that fail first, then unclear, not checked, passes (14 Nov live QA: a Decline's reasons sat under the passes, off a phone's
     // first screen); the sort is stable, so the scorecard's order holds within each
     const koRank = (d) => { const r = resultOf(d); return !r ? 2 : r.result === "not met" ? 0 : r.result === "met" ? 3 : 1; };
-    // the Knockouts and Markers labels count what isn't checked, as the summary does (final check, 23 Nov: "Knockouts · 0 failed of 4" over
-    // four "not checked" rows, the words the audit took out of the summary)
-    const unchecked = (list) => { const k = list.filter((d) => !resultOf(d)).length; return k ? `, ${k} not checked` : ""; };
-    if (!c.agent_call && !res.length) return `<p class="muted">The next robot run reads the application against the ${h(roleName(c.role_id))} scorecard: completeness, knockouts, markers, then a proposal.</p>`;
-    return `<div class="readhead"><h3>${c.agent_call ? `${h(c.agent_call)}${c.confidence ? ` <span class="muted">· ${h(c.confidence.toLowerCase())} confidence</span>` : ""}` : '<span class="muted">No call yet</span>'}</h3>
-        <span class="cmeta">${h(c.rules_version || (last && last.rules_version) || "")}${last ? ` · ${h(fmt(last.at))}` : ""}</span></div>
+    const odd = (list) => list.filter((d) => { const r = resultOf(d); return !r || (r.result !== "met" && r.result !== "not met"); }).length;
+    if (!c.agent_call && !res.length) return `<p class="muted">Not read yet.</p>`;
+    return `<div class="readhead"><h3>${c.agent_call ? `${h(c.agent_call)}${c.confidence ? ` <span class="muted">· ${h(c.confidence.toLowerCase())} confidence</span>` : ""}` : '<span class="muted">No call yet</span>'}</h3></div>
       ${c.why ? `<p class="why">${h(c.why)}</p>` : ""}
-      ${ko.length ? `<div class="critgroup"><span class="lbl">Knockouts · ${count(ko, (r) => r.result === "not met")} failed of ${ko.length}${unchecked(ko)}</span><ul class="critlist">${ko.slice().sort((a, b) => koRank(a) - koRank(b)).map(row).join("")}</ul></div>` : ""}
-      ${plus.length ? `<div class="critgroup"><span class="lbl">Markers for · ${count(plus, (r) => r.result === "met")} of ${plus.length}${unchecked(plus)}</span><ul class="critlist">${plus.map(row).join("")}</ul></div>` : ""}
-      ${minus.length ? `<div class="critgroup"><span class="lbl">Red flags · ${count(minus, (r) => r.result === "met")} of ${minus.length}</span><ul class="critlist">${minus.map(row).join("")}</ul></div>` : ""}
-      ${other.length ? `<div class="critgroup"><span class="lbl">Criteria</span><ul class="critlist">${other.map(row).join("")}</ul></div>` : ""}
-      ${c.doubt ? `<div class="kvline"><span class="lbl">Doubt to probe</span><span>${h(c.doubt)}</span></div>` : ""}
-      <p class="muted small">Claude's reading of what she or he sent, against the scorecard, with the words it rests on. It informs the call; nobody is declined on it.</p>`;
+      ${ko.length ? `<div class="critgroup"><span class="lbl">Knockouts · ${count(ko, (r) => r.result === "met")} of ${ko.length} pass${odd(ko) ? `, ${odd(ko)} unclear` : ""}</span><ul class="critlist">${ko.slice().sort((a, b) => koRank(a) - koRank(b)).map(row).join("")}</ul></div>` : ""}
+      ${plus.length ? `<div class="critgroup"><span class="lbl">Pluses · ${count(plus, (r) => r.result === "met")} of ${plus.length}</span><ul class="critlist">${plus.map(row).join("")}</ul></div>` : ""}
+      ${minus.length ? `<div class="critgroup"><span class="lbl">Red flags</span><ul class="critlist">${minus.map(row).join("")}</ul></div>` : ""}
+      ${c.doubt ? `<div class="kvline"><span class="lbl">Ask first</span><span>${h(c.doubt)}</span></div>` : ""}`;
   }
+  // A criterion's short name: its label up to the first colon, dash or bracket ("Hands-on: has personally prepared shipping…" reads
+  // "Hands-on"), at most 40 characters; the full wording is the hover title
+  const critName = (d) => { const l = String(d.label || d.id || ""), cut = l.split(/:\s|\s[—–-]\s|\s\(/)[0].trim(); return cut.length > 40 ? cut.slice(0, 38).replace(/\s+\S*$/, "") + "…" : cut; };
 
   // Claude's read in short, for the Overview of a card still in screening (14 Dec 2026, light first): the call, its reason in four lines
   // (Show more), only the knockouts that fail or are unclear, a count of the rest, the doubt to probe. The full read, every criterion with the
@@ -1064,14 +1089,16 @@
     const { res, defs, resultOf } = readModel(c);
     if (blindNow(c) || (!c.agent_call && !res.length)) return readBlock(c);
     const ko = defs.filter((d) => d.kind === "knockout"), plus = defs.filter((d) => d.kind === "plus");
-    const odd = ko.filter((d) => { const r = resultOf(d); return r && r.result !== "met"; }), met = (list) => list.filter((d) => (resultOf(d) || {}).result === "met").length;
-    const unchecked = (list) => { const k = list.filter((d) => !resultOf(d)).length; return k ? `, ${k} not checked` : ""; };
-    const counts = [ko.length ? `Knockouts: ${met(ko)} of ${ko.length} pass${unchecked(ko)}` : "", plus.length ? `markers ${met(plus)} of ${plus.length}${unchecked(plus)}` : ""].filter(Boolean).join(" · ");
+    const met = (list) => list.filter((d) => (resultOf(d) || {}).result === "met").length;
+    const fails = ko.filter((d) => (resultOf(d) || {}).result === "not met"), unclear = ko.filter((d) => { const r = resultOf(d); return !r || (r.result !== "met" && r.result !== "not met"); });
+    // one line each, short names (Kostya, 14 Dec 2026: the full definitions were "a mess")
+    const counts = [ko.length ? `${met(ko)} of ${ko.length} knockouts pass` : "", plus.length ? `${met(plus)} of ${plus.length} pluses` : ""].filter(Boolean).join(" · ");
     return `<div class="readhead"><h3>Claude: ${h(c.agent_call || "no call yet")}${c.confidence ? ` <span class="muted">· ${h(c.confidence.toLowerCase())} confidence</span>` : ""}</h3></div>
-      ${c.why ? `<div class="clampbox"><p class="why clamp4">${h(c.why)}</p><button type="button" class="linkbtn" data-more aria-expanded="false">Show more</button></div>` : ""}
-      ${odd.length ? `<ul class="critlist">${odd.map((d) => { const [w, k] = kindOf(d, resultOf(d)); return `<li class="crow"><span class="pill ${k}">${h(w)}</span><div class="cbody"><span class="clabel">${h(d.label)}</span></div></li>`; }).join("")}</ul>` : ""}
-      ${counts ? `<p class="muted small">${h(counts)} · <button type="button" class="linkbtn" data-tabgo="read">every criterion and its words</button></p>` : ""}
-      ${c.doubt ? `<div class="kvline"><span class="lbl">Doubt to probe</span><span>${h(c.doubt)}</span></div>` : ""}`;
+      ${c.why ? `<div class="clampbox"><p class="why clamp2">${h(c.why)}</p><button type="button" class="linkbtn" data-more aria-expanded="false">Show more</button></div>` : ""}
+      ${counts ? `<p class="small">${h(counts)}</p>` : ""}
+      ${fails.length ? `<p class="small"><span class="lbl">Fails</span> ${fails.map((d) => `<span title="${h(d.label)}">${h(critName(d))}</span>`).join(" · ")}</p>` : ""}
+      ${unclear.length ? `<p class="small"><span class="lbl">Unclear</span> ${unclear.map((d) => `<span title="${h(d.label)}">${h(critName(d))}</span>`).join(" · ")}</p>` : ""}
+      ${c.doubt ? `<div class="kvline"><span class="lbl">Ask first</span><span>${h(c.doubt)}</span></div>` : ""}`;
   }
   // The Overview of a card past screening (Kostya, 14 Dec 2026, on Maria Cecilia's card before her proposal: "bullshit first screen with
   // zero relevance tied to the stage of the candidate"): after the Next call panel (the prep for the next step, the record's call sheet,
@@ -1089,14 +1116,13 @@
     const lines = stages.map(([st, label]) => { const ks = cards.filter((k) => k.stage === st).sort((a, b) => (a.scorer === "ai") - (b.scorer === "ai") || scorerRank(a.scorer) - scorerRank(b.scorer));
       return `<li><span class="ovst">${h(label)}</span> ${ks.map((k) => { const v = avg(k); return `${h(who(k))} ${v != null ? h(v.toFixed(2)) : "–"}`; }).join(" · ")}</li>`; });
     if (!lines.length) return "";
-    return `<section class="ovcard" id="ovlater"><div><span class="lbl">Scores so far</span><ul class="ovscores">${lines.join("")}</ul><button type="button" class="linkbtn" data-tabgo="cards">The scorecards</button></div></section>`;
+    return `<section class="ovcard" id="ovlater"><div><span class="lbl">Scores so far</span><ul class="ovscores">${lines.join("")}</ul></div></section>`;  // (the Scorecards tab is beside it)
   }
   // The first three screening answers, two lines each, for the same Overview; all of them, the CV and the files are in Application
   function answersLight(c) {
     const s = parseScreening(c.screening), qa = s.qa.slice(0, 3);
     if (!qa.length) return "";
-    return `<div class="scr"><span class="lbl">Screening answers</span><dl class="qa">${qa.map(([q, a]) => `<dt>${h(q)}</dt><dd>${h(a)}</dd>`).join("")}</dl>
-      <button type="button" class="linkbtn" data-tabgo="app" style="align-self:flex-start">${s.qa.length > 3 ? `All ${s.qa.length} answers, the CV and files` : "The CV and files"}</button></div>`;
+    return `<div class="scr"><span class="lbl">Screening answers</span><dl class="qa">${qa.map(([q, a]) => `<dt>${h(q)}</dt><dd>${h(a)}</dd>`).join("")}</dl></div>`;  // (all of them in the Application tab)
   }
   // ---------- the candidate record (redesigned 5 Nov): a header that stays, the Next call panel and collapsible sections in the main column,
   // and the Decision panel on the right (under the Next call panel on a narrow screen) ----------
@@ -1136,10 +1162,9 @@
     const title = (k) => (at(k).querySelector(".rsec-t") || {}).textContent || k, sum = (k) => (at(k).querySelector("[data-secsum]") || {}).textContent || "";
     let nav = lay.querySelector(":scope > .rectabs");
     if (!nav) { nav = document.createElement("div"); nav.className = "rectabs"; lay.prepend(nav); }
-    const later = laterList(c);
+    // (no "Open early" line since 14 Dec 2026: a part comes with its stage, and setting the Stage brings it)
     nav.innerHTML = `<div class="seg" role="tablist" aria-label="Parts of the card">${[["overview", "Overview"], ...have.map((k) => [k, tabName(c, k, title(k))])].map(([k, l]) =>
-      `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === state.recTab}" aria-pressed="${k === state.recTab}">${h(l)}</button>`).join("")}</div>` +
-      (later.length ? `<p class="reclater" id="reclater"><span class="muted">Open early:</span> ${later.map(([k, t]) => `<button type="button" class="linkbtn" data-secask="${k}">${t}</button>`).join('<span class="muted"> · </span>')}</p>` : "");
+      `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === state.recTab}" aria-pressed="${k === state.recTab}">${h(l)}</button>`).join("")}</div>`;
     nav.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab, true)));
     bindLater(c);
     // the Overview's rows: one per part, its title and the part's own one-line summary (setSum keeps it current)
@@ -1158,7 +1183,7 @@
     const panel = k === "overview" ? lay.querySelector(":scope > .recnext") : lay.querySelector(`:scope > .recrest > #sec-${k}`);
     // (and Show more only under a text that is cut: the Overview's short read)
     if (panel) requestAnimationFrame(() => { panel.querySelectorAll("textarea").forEach(fitArea);
-      panel.querySelectorAll(".ovcard .clampbox").forEach((b) => { const p = b.querySelector(".clamp4"), m = b.querySelector("[data-more]");
+      panel.querySelectorAll(".ovcard .clampbox").forEach((b) => { const p = b.querySelector(".clamp4, .clamp2"), m = b.querySelector("[data-more]");
         if (p && m && !b.classList.contains("open")) m.hidden = p.scrollHeight <= p.clientHeight + 1; }); });
   }
   function selectTab(k, byClick) {
@@ -1191,7 +1216,14 @@
     // (no record ID: Kostya, 14 Dec 2026, "SD-0007 - no need to show it on a card")
     const facts = [roleName(c.role_id) + (isArchivedRole(role) ? " (archived)" : isClosedRole(role) ? " (earlier round)" : ""), c.sources, c.applied ? "applied " + fmt(c.applied) : "", c.location,
       c.english && reachedIdx(c) < stageIdx("interview booked") ? "English: " + c.english : ""].filter(Boolean);
-    const links = [c.linkedin ? linkChip(c.linkedin, "LinkedIn") : "", ...appLinks(c), ...sentFileLinks(c), cvOpen(c, "chip link"),
+    // the CV first, once (Kostya, 14 Dec 2026: "for all new it has to have a CV link at the top"): the stored file, else the CV link the
+    // application gave; the application page after it
+    // (any source: the stored file, else a Drive or Docs CV, else the CV on Work.ua or the Djinni profile, else the LinkedIn application,
+    // which holds the resume: PM-0334's Work.ua CV showed nowhere at the top)
+    const stored = cvOpen(c, "chip link"), us = urlsIn(c.cv);
+    const cvUrl = stored ? "" : us.find((u) => /drive\.google\.com|docs\.google\.com/.test(u)) || us.find((u) => /work\.ua|djinni\.co/.test(u)) || us.find((u) => /linkedin\.com\/hiring\/applicants/.test(u)) || "";
+    const cvChip = stored || (cvUrl ? linkChip(cvUrl, "CV") : "");
+    const links = [cvChip, c.linkedin ? linkChip(c.linkedin, "LinkedIn") : "", ...appLinks(c).filter((x) => !(cvUrl && x.includes(h(cvUrl))) && (!stored || />Application/.test(x))), ...sentFileLinks(c),
       m && Number(m.size) > 0 ? `<a class="chip link" href="${API}worksample/${encodeURIComponent(c.id)}/file" target="_blank" rel="noopener" title="${h(m.filename || c.ws_file || "")}">Open work sample ↗</a>` : wsLink ? linkChip(wsLink, "Work sample") : "",
       c.email ? `<a class="chip link mail" href="mailto:${h(c.email.trim())}" title="${h(c.email)}">${h(c.email.trim())}</a>` : ""].filter(Boolean);
     // the stage group only when it says something the status doesn't ("Hired" "Hired", "Offer" "Offer" read twice: 14 Nov review), nor
@@ -1207,12 +1239,23 @@
       <p class="rmeta">${facts.map(h).join(" · ")}</p>${links.length ? `<div class="rlinks">${links.join("")}</div>` : ""}`;
   }
   const setHead = (c, hideClaude) => { if (isOpen(c.id)) $("#recsub").innerHTML = headHtml(c, hideClaude); };
-  // the Next call panel's "Now" line follows a saved Next step at once, like the header (and the Next step panel of a card without a call
-  // sheet shows or goes with it)
-  const setNow = (c) => { const el = isOpen(c.id) && $("#callnow"); if (el) { el.innerHTML = callNowHtml(c); el.hidden = !c.next_step; el.title = nowText(c);
-    const p = el.closest(".nowp"); if (p) { p.hidden = !c.next_step; $(".eyebrow", p).textContent = nowName(c); } } };
-  // a closed record's Next step says what happened, as the list's "Last note" (14 Nov live QA)
-  const nowName = (c) => isClosedStage(c) ? "Last note" : "Next step";
+  // (14 Dec 2026) the panel's Current step line and its buttons follow what is stored, or about to be, at once, like the header: after a save
+  // of the record or of a decision, and a scorecard's (refreshCalls). Reject's row goes back behind its button. A closed record's Follow-up
+  // fold reads "Last note" (14 Nov live QA), and its line follows a Next step nobody is typing in.
+  const setNow = (c) => {
+    const cs = isOpen(c.id) && $("#curstep"), da = cs && $("#dacts"), f = $("#cform");
+    if (!cs || !da) return;
+    const s = currentStep(c), busy = !!(f && f._busy && f._busy());
+    cs.innerHTML = currentStepHtml(c, s); da.innerHTML = actsHtml(c, s, busy); da.hidden = !s.acts.length;
+    // (Reject's row with a reason typed stays open unless the panel's own save sent it: review, 14 Dec)
+    const rj = $("#dreject"), rt = rj && rj.querySelector("[data-rejwhy]");
+    if (rj && !rj.hidden && !(rt && rt.value.trim())) { rj.hidden = true; if (rt) rt.value = ""; }
+    else if (rj && !rj.hidden) da.hidden = true;
+    const fu = f && f.querySelector('details[data-fold="step"]');
+    if (fu) { fu.querySelector("summary > span").textContent = isClosedStage(c) ? "Last note" : "Follow-up";
+      const p = fu.querySelector(".notesprev"), v = f.elements.next_step ? f.elements.next_step.value : "";
+      if (p) p.textContent = v === String(c.next_step || "") ? stepPrev(c) : v.trim() ? oneLine(v).slice(0, 140) : ""; }
+  };
   // Section summaries, one line each
   function cardsSummary(c) {
     const cards = cardsFor(c.id), rub = rubricOf(c.role_id);
@@ -1221,7 +1264,7 @@
     const label = ((rub && rub.stages.find(([x]) => x === latest.stage)) || [latest.stage, latest.stage])[1];
     // like the cards themselves, the score stays out of sight for someone who hasn't scored that stage, so they can score blind
     const shown = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id)) || cards.some((k) => k.stage === latest.stage && k.scorer === state.boot.who);
-    return `${cards.length} card${cards.length > 1 ? "s" : ""} · ${label}${shown ? `: ${latest.weighted != null ? Number(latest.weighted).toFixed(2) : "–"}${latest.decision ? " · " + latest.decision : ""}` : ", folded until you score it"}`;
+    return `${cards.length} card${cards.length > 1 ? "s" : ""} · ${label}${shown ? `: ${latest.weighted != null ? Number(latest.weighted).toFixed(2) : "–"}${latest.decision ? " · " + latest.decision : ""}` : ", hidden until you score"}`;
   }
   function wsSummary(c) {
     const w = wsOf(c);
@@ -1235,9 +1278,9 @@
     const list = msgsOf(c), last = list[list.length - 1], first = (c.name || "").split(" ")[0];
     // only where Claude writes the concern (Brand & Content) is one "not written yet"; elsewhere message 1 is the person's (Kostya, 23 Nov:
     // sales designers; the review: PM too, as its cards say)
-    const none = claudeWrites(c) ? "no concern written yet" : c.your_call === "Shortlist" ? "message 1 to send" : "";
+    const none = c.your_call === "Shortlist" && !claudeWrites(c) ? "message 1 to send" : "";
     return [list.length ? `${list.length} message${list.length > 1 ? "s" : ""} · last ${last.direction === "in" ? "from " + first : "sent"} ${fmt(last.at)}` : "",
-      c.reply_draft ? "reply drafted" : "", !list.length && (inScreening(c) || c.screen_concern) ? (wasSent(c) ? "screen message sent" : c.screen_message ? "screen message to send" : none) : ""].filter(Boolean).join(" · ")
+      c.reply_draft ? "reply drafted" : "", !list.length && (inScreening(c) || c.screen_concern) ? (wasSent(c) ? "message 1 sent" : c.screen_message ? "message 1 to send" : none) : ""].filter(Boolean).join(" · ")
       || "no messages yet";  // the section shows on every record now, for Log a message
   }
   const appSummary = (c) => [sourceShort(c.sources) || "Source not recorded", c.applied ? "applied " + fmt(c.applied) : "", c.cv_file ? "CV stored" : ""].filter(Boolean).join(" · ");
@@ -1245,24 +1288,24 @@
   // the outcome is known or the round is closed, as the cards themselves do (cardsSummary). A call sheet's results are the AI recruiter's
   // card in words, so its Weighted, Must-pass and Verdict fold the same way (14 Nov review: they showed on the first screen).
   const callsShown = (c) => OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id)) || cardsFor(c.id).some((k) => k.scorer === state.boot.who);
-  const FOLDED = "folded until you score";
+  const FOLDED = "hidden until you score";
   const earlierSummary = (c, sheets) => sheets.map((x) => { const v = Object.fromEntries(x.chips);
     if (!callsShown(c)) return mdPlain(stepName(c, x.title)) + (x.chips.length ? `: results ${FOLDED}` : "");
     return mdPlain(stepName(c, x.title)) + (v.Verdict ? `: ${v.Verdict}` : "") + (v.Weighted ? `, ${v.Weighted}` : ""); }).join(" · ");
   // Always there since 3 Dec: the row to add a file they sent shows on every record, also one imported with a name and a source only
   function applicationHtml(c) {
     const kv = (k, v) => v ? `<dt>${h(k)}</dt><dd>${h(v)}</dd>` : "";
-    const furthest = reachedIdx(c) > stageIdx(c.stage || "applied") ? stageLabel(reachedOf(c)) : "";
     const links = (c.linkedin ? [linkChip(c.linkedin, "LinkedIn")] : []).concat(urlsIn(c.cv).filter((u) => !/linkedin\.com\/hiring\/applicants|drive\.google\.com|docs\.google\.com/.test(u)).map((u) => linkChip(u)));
-    // (the form's English only until the intro call has heard theirs: Kostya, 14 Dec 2026)
-    const facts = kv("Location", c.location) + kv("Email", c.email) + kv("English, self-rated", reachedIdx(c) < stageIdx("interview done") ? c.english : "") + kv("Headline", c.headline) + kv("Referred by", c.referred_by) + kv("Furthest stage", furthest) + kv("Scores", c.scores) + kv("Latest reply", c.latest_reply) + kv("Last contact", c.last_contact);
+    // (the form's English only until the intro call has heard theirs: Kostya, 14 Dec 2026). No furthest stage, scores or latest reply:
+    // the status, the Scorecards tab and Messages say them (plain card, 14 Dec 2026)
+    const facts = kv("Location", c.location) + kv("Email", c.email) + kv("English, self-rated", reachedIdx(c) < stageIdx("interview done") ? c.english : "") + kv("Headline", c.headline) + kv("Referred by", c.referred_by) + kv("Last contact", c.last_contact);
     const sent = sentFilesOf(c);
     return [facts ? `<dl class="kv">${facts}</dl>` : "", screeningBlock(c), cvBlock(c),
       // each file can be taken off the card, as a comment can be deleted (8 Dec 2026, Yana: a CV of someone else's on Fernando Testoni's
       // card, and nothing to remove it with); the file stays in hello@'s Drive
       sent.length ? `<div class="links"><span class="lbl">Files they sent</span><div class="chips">${sent.map((f) => `<span class="sentfile">${linkChip(f.url, `${f.kind && f.kind !== "Portfolio" ? (f.kind === "Other" ? "File" : f.kind) + ": " : ""}${f.name}`)}<button type="button" class="linkbtn" data-filedel="${h(f.url)}" data-filename="${h(f.name)}" aria-label="Remove ${h(f.name)} from this card">Remove</button></span>`).join("")}</div></div>` : "",
       fileAddHtml(c),
-      links.length ? `<div class="links"><span class="lbl">Links she or he gave</span><div class="chips">${links.join("")}</div>${/drive\.google\.com/.test(c.cv || "") ? `<span class="muted small">The CV sits in hello@'s Drive. If the link asks for access, hello@ needs to share the "Corner Careers — Applications" folder with you once.</span>` : ""}</div>` : "",
+      links.length ? `<div class="links"><span class="lbl">Links</span><div class="chips">${links.join("")}</div>${/drive\.google\.com/.test(c.cv || "") ? `<span class="muted small">Asks for access? hello@ shares the Applications folder.</span>` : ""}</div>` : "",
       cvCheck(c),
       c.site_answer ? `<div class="answer"><span class="lbl">Written answer</span><p>${h(c.site_answer).replace(/\n+/g, "<br>")}</p></div>` : ""].filter(Boolean).join("\n      ");
   }
@@ -1272,13 +1315,167 @@
   const dateField = (name, v) => `<input name="${name}" type="date" value="${h(dayOf(v))}">${v && !dayOf(v) ? `<span class="muted small">Stored as “${h(v)}”: pick a day to replace it.</span>` : ""}`;
   // Under the Due field, how long its day has passed (14 Nov live QA); it follows the field as it is changed (marks, in bindRecordForm)
   const lateSay = (n) => n ? `${n} day${n > 1 ? "s" : ""} overdue` : "";
+  // ---------- the Current step (14 Dec 2026, Kostya: "Next step - is current step. update content for it. stupid now, die, read the reply
+  // on the card bullshit", and "'Decisions and next step' - just do this NORMALLY. use something from your tools. not only randomizer and AI
+  // bullshitting way") ----------
+  // As the ATS tools have it (Ashby's computed status with "In Stage Since" as its fallback, Greenhouse's "Needs Decision"): one line worked
+  // out from what the card holds, never a robot's text. The stage and the day it was set (stage_at, the Worker's single read), the calls,
+  // the decisions, the messages, the newest call sheet, the scorecards and the test; the first rule that fits, in order. Days as days
+  // ("Mon 14 Dec"), people by first name; never the candidate's name, never "you". Then one dark button for the step forward and Reject.
+  // The Worker's own fixed Next steps, old and new (its REPLIED_STEP and WAITING globs in worker.mjs, and Mark as sent's text below): never
+  // shown as a person's note. Keep the two sides alike.
+  const WORKER_STEP = /^(Replied: read the reply|Wait for the reply|Replied [A-Z][a-z]{2} \d|Messaged .* · waiting for reply)/;
+  // The Follow-up fold's line: a Next step a person wrote (step_by is a login), else nothing. The robots' and the Worker's texts stay stored
+  // for the list and the Worker's rules, and show only with the fold open.
+  // (a person's own line in the Replied shape is theirs, as the Worker now reads it: review, 14 Dec; only the fixed waits stay hidden)
+  const WORKER_FIXED = /^(Replied: read the reply|Wait for the reply|Messaged .* · waiting for reply)/;
+  const stepPrev = (c) => c.next_step && /@/.test(c.step_by || "") && !WORKER_FIXED.test(c.next_step) ? oneLine(c.next_step).slice(0, 140) : "";
+  const dayAt = (v) => { if (!v) return ""; if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v; const d = new Date(v); return isNaN(d) ? "" : localDay(d); };
+  const daysSince = (day) => day ? Math.round((new Date(today() + "T12:00:00") - new Date(day + "T12:00:00")) / 864e5) : 0;
+  const chanWord = (ch) => ch === "email" ? "email" : CHANNEL[ch] || "";
+  // { what, meta, late (days overdue, shown in the warn ink), link (the tab the fact lives in), acts: the buttons, the forward one first }
+  function currentStep(c) {
+    const st = c.stage || "applied", role = roleOf(c.role_id), me = state.boot.who, fam = familyOf(role), t0 = today();
+    const owner = loginOf(role.recruiter) || leadEmail(role), ownerName = owner ? firstName(owner) : "";
+    const deciders = [...new Set([leadEmail(role), state.boot.final_call].filter(Boolean))];
+    const sheets = parseSheets(c.interview_sheet), sh = sheets[0] || null, shDay = sh ? sheetDay(sh.title) : "";
+    const sheetName = sh ? mdPlain(stepName(c, sh.title)) : "", stepWord = sheetName.split(/ · |, /)[0];
+    const msgs = msgsOf(c).slice().sort((a, b) => (a.at || "").localeCompare(b.at || ""));
+    const ins = msgs.filter((m) => m.direction === "in"), outs = msgs.filter((m) => m.direction === "out");
+    const lastIn = ins[ins.length - 1] || null, lastOut = outs[outs.length - 1] || null;
+    // the day the stage was set; else the newest sheet's, else the newest message's (D1 has stage_at on every booked record, not on the rest)
+    const setDay = dayAt(c.stage_at), stageDay = setDay || shDay || dayAt((msgs[msgs.length - 1] || {}).at), on = (d) => d ? " " + dayName(d) : "";
+    const late = daysLate(c), join = (...xs) => xs.filter(Boolean).join(" · ");
+    // "due Tue 15 Dec"; nothing once that day has passed (the line then says how many days overdue)
+    const dueBit = (word) => late > 0 || !dayOf(c.due) ? "" : `${word} ${dayName(dayOf(c.due))}`;
+    const R = (what, meta = "", acts = [], o = {}) => ({ what, meta, acts: acts.filter(Boolean), late: o.late ? late : 0, link: o.link || "" });
+    const move = (to, o = {}) => to ? { act: "move", to, label: moveLabel(to), ...o } : null;
+    const reject = (only) => ({ act: "reject", only: only || "" }), marked = { act: "move", to: "declined", label: "Mark Rejected" };
+    const persons = cardsFor(c.id).filter((k) => k.scorer !== "ai" && !k.hindsight);
+    const L = latestCall(c);
+    // R1 an earlier round; R2 a closed stage, with the latest call; R3 hired
+    if (isClosedRole(role)) return R(`Earlier round · ${statusOf(c)}`);
+    if (isClosedStage(c)) return R(statusOf(c) + on(stageDay), L && L.by ? `${STEPN[L.step]} · ${firstName(L.by)}: ${L.call}` : "");
+    if (st === "hired") return R("Hired" + (dayOf(c.hired_at) ? on(dayOf(c.hired_at)) : c.hired_at ? " " + fmt(c.hired_at) : ""));
+    // R4 a blind batch the viewer calls on, before the viewer's own call (the screening rows below take it)
+    if (c.calib_batch && callsHere(c) && blindNow(c)) return R(`Needs ${firstName(me)}'s screening call`);
+    // R5 a decline owed while the stage is open: the record's call is Decline after a message went, or the latest interview or
+    // second-interview decision is No. A message to them from an hour before the No on is taken for the decline.
+    let owed = null;
+    if (L && L.call === "No" && (L.step === "interview" || L.step === "second")) owed = { by: L.by, call: "No", at: (L.all[0] || {}).at || "" };
+    else if (c.your_call === "Decline" && ["messaged", "replied", "screen booked", "screen done"].includes(st))
+      owed = { by: callBy(c), call: "Decline", at: ((reasonsOf(c) || []).find((x) => x.by === callBy(c)) || {}).call_at || "" };
+    if (owed) {
+      const cut = Date.parse(owed.at) - 3600e3, sent = isNaN(cut) ? null : outs.find((m) => Date.parse(m.at) >= cut);
+      if (sent) return R(`Decline sent ${dayName(dayAt(sent.at))}`, `Stage still ${statusOf(c)}`, [marked]);
+      return R("Decline to send", owed.by && owed.at ? `${firstName(owed.by)}: ${owed.call} ${dayName(dayAt(owed.at))}` : "", [marked], { link: "msgs" });
+    }
+    // R6 the newest sheet's call is still to come: its name and time
+    if (sh && !sh.filled && shDay && shDay >= t0) return R(sheetName, "", [reject()]);
+    // R7 its day has passed with no results and no person's card at that step: the step from a scorecard stage its title names, else any
+    // person's card made since its day
+    const rub = rubricOf(c.role_id);
+    if (sh && !sh.filled && shDay && shDay < t0) {
+      const named = rub ? rub.stages.filter(([, lbl]) => lbl && sh.title.toLowerCase().includes(String(lbl).toLowerCase())).map(([s]) => s) : [];
+      if (!persons.some((k) => named.length ? named.includes(k.stage) : dayAt(k.created_at) >= shDay))
+        return R("Scores owed", `${stepWord}, ${dayName(shDay)}`, [{ act: "score", stage: named[0] || "", label: "Score it" }, reject()]);
+    }
+    // R7b sales designers: the role-play and the proposal share the 2nd interview stages, so after the role-play the proposal is to book
+    const prop = fam === "sd" && rub ? rub.stages.find(([, lbl]) => /proposal/i.test(lbl || "")) : null;
+    if (prop && st === "2nd interview done" && !(sh && sh.title.toLowerCase().includes(String(prop[1]).toLowerCase())) && !persons.some((k) => k.stage === prop[0]))
+      return R(`${prop[1]} to book`, ownerName, [reject()]);
+    // R8 a call done (its stage, or a booked call's sheet day passed), or a test received and scored by a person: the decision at that step.
+    // The interview step is the recruiter's; from the test on it is the hiring manager's and Kostya's, and only they move it on.
+    const w = wsOf(c), wm = w && !w.failed ? w.meta : null, received = !!(wm && (wm.received_at || Number(wm.size) > 0 || wm.link)) || !!c.ws_file;
+    const sheetHere = !!(sh && shDay && shDay < t0 && (!setDay || shDay >= setDay));  // (a sheet from before the stage was set is an earlier call's)
+    const dstep = ["interview booked", "interview done"].includes(st) ? "interview" : ["work sample", "2nd interview booked", "2nd interview done"].includes(st) ? "second" : "";
+    if (dstep && (["interview done", "2nd interview done"].includes(st) || (st !== "work sample" && sheetHere) || (st === "work sample" && received && persons.some((k) => k.stage === wsStage(c))))) {
+      // A booked call whose day has passed: the button only marks the call held (its stage), never a Go nobody chose (review, 14 Dec);
+      // from a done stage or the scored test it is the Go at that step
+      const booked = ["interview booked", "2nd interview booked"].includes(st);
+      const since = (sheetHere && shDay) || setDay, nx = nextStage(c), may = dstep === "interview" || booked || deciders.includes(me);
+      const made = decOf(c, dstep).filter((d) => d.call && (!since || dayAt(d.at) >= since)), g = made[made.length - 1];
+      const go = may ? [move(nx, booked ? {} : { step: dstep }), reject()] : [reject("withdrew")];
+      if (!g) return R("Needs a decision", join(((sheetHere && stepWord) || statusOf(c)) + (since ? ", " + dayName(since) : ""),
+        dstep === "interview" ? ownerName : deciders.map(firstName).join(" and ")), go, { late: true });
+      return R(`${g.call} · ${firstName(g.by)}, ${dayName(dayAt(g.at))}`, ownerName, go);
+    }
+    // R9 the test assignment: received (who scores it), else sent
+    if (st === "work sample") {
+      if (received) return R("Test received" + (wm && wm.received_at ? on(dayAt(wm.received_at)) : ""), join(firstName(leadEmail(role) || owner), dueBit("due")),
+        [{ act: "score", stage: wsStage(c), label: "Score it" }, reject()], { late: true, link: "ws" });
+      return R("Test sent" + on(stageDay), join(ownerName, dueBit("due")), [reject()], { late: true });
+    }
+    // R10 a call booked with no sheet of its day yet: since when, and how long once it is a week
+    if (["screen booked", "interview booked", "2nd interview booked"].includes(st)) {
+      const n = daysSince(setDay);
+      return R(statusOf(c) + on(stageDay), join(ownerName, n >= 7 ? `${n} days in this stage` : ""), [move(NEXT[st]), reject()]);
+    }
+    // R11 their message is the newest (or the stage says Replied), R12 ours is: only up to Replied, the stages a message moves
+    const early = stageIdx(st) >= 0 && stageIdx(st) <= stageIdx("replied");
+    if (st === "replied" || (early && lastIn && (!lastOut || lastIn.at > lastOut.at)))
+      return R(lastIn ? `Replied ${dayName(dayAt(lastIn.at))}${chanWord(lastIn.channel) ? ", " + chanWord(lastIn.channel) : ""}` : "Replied" + on(stageDay),
+        join(ownerName, dueBit("due")), [move(nextStage({ ...c, stage: "replied" })), reject()], { late: true, link: lastIn ? "msgs" : "" });
+    if (st === "messaged" || (early && (lastOut || c.last_contact))) {
+      const chan = (m) => m && chanWord(m.channel) ? ", " + chanWord(m.channel) : "";
+      const first = outs.find((m) => !lastIn || m.at > lastIn.at), firstDay = first ? dayAt(first.at) : "";
+      if (firstDay && daysSince(firstDay) >= 7) return R(`Messaged ${dayName(firstDay)}${chan(first)}`, join(`No reply in ${daysSince(firstDay)} days`, ownerName), [reject()]);
+      return R("Messaged" + on(lastOut ? dayAt(lastOut.at) : dayOf(c.last_contact) || stageDay) + chan(lastOut), c.due ? join(ownerName, dueBit("nudge")) : "No reply yet", [reject()], { late: true });
+    }
+    // R13 shortlisted, nothing sent; R14 on hold; R15 no person's call yet (the screening rows below take the call)
+    if (early && c.your_call === "Shortlist") return R("Shortlisted · message 1 to send", ownerName, [{ act: "msg1", label: "Message 1" }]);
+    if (early && c.your_call === "Hold") return R("On hold" + (() => { const at = ((reasonsOf(c) || []).find((x) => x.by === callBy(c)) || {}).call_at; return at ? " since " + dayName(dayAt(at)) : ""; })());
+    if (early && !c.your_call) return R(ownerName ? `Needs ${ownerName}'s screening call` : "Needs a screening call", dueBit("due"), [], { late: true });
+    // R16 anything else (screen call done, references, offer): since when, and the step forward
+    return R(statusOf(c) + (stageDay ? " since " + dayName(stageDay) : ""), "", [move(nextStage(c)), reject()]);
+  }
+  const currentStepHtml = (c, s = currentStep(c)) => {
+    const what = s.link ? `<button type="button" class="linkbtn" data-tabgo="${h(s.link)}">${h(s.what)}</button>` : h(s.what);
+    const late = s.late > 0 ? `<span class="duelate">${s.meta ? " · " : ""}${h(lateSay(s.late))}</span>` : "";
+    return `<h3 class="callt">${what}</h3>${s.meta || late ? `<p class="callmeta">${h(s.meta)}${late}</p>` : ""}`;
+  };
+  // The forward button (dark, the one dark button at rest) and Reject (ghost); disabled while a save is under way
+  const actsHtml = (c, s = currentStep(c), busy = false) => s.acts.map((a) => a.act === "reject"
+    ? `<button type="button" class="btn ghost small" data-act="reject"${a.only ? ` data-only="${h(a.only)}"` : ""} aria-controls="dreject" aria-expanded="false"${busy ? " disabled" : ""}>Reject</button>`
+    : `<button type="button" class="btn small" data-act="${h(a.act)}"${a.to ? ` data-to="${h(a.to)}"` : ""}${a.step ? ` data-gostep="${h(a.step)}"` : ""}${a.stage != null ? ` data-cardstage="${h(a.stage)}"` : ""}${busy ? " disabled" : ""}>${h(a.label)}</button>`).join("");
+  // The record's panel (14 Dec 2026, the ATS way): "Current step" and Change stage, the line, the buttons, Reject's reason and exits, the
+  // stage picker behind Change stage, the calls folded to a line per step, then the folds (Follow-up: Due and the note; Notes; Referral and
+  // hire only on a referred or hired record) and the one Save, quiet until something changed. Every field keeps its name, so the one
+  // submit sends what it always sent: PATCH candidates/<id> with what changed (and stage_was), PUT decisions/<id>/<step> per step changed.
+  function recordPanelHtml(c) {
+    const s = currentStep(c), referral = !!(String(c.referred_by || "").trim() || c.bounty || c.stage === "hired" || c.hired_at);
+    return `<section class="decision" aria-labelledby="curt"><div class="curhd"><span class="eyebrow" id="curt">Current step</span><button type="button" class="linkbtn small" data-act="stage" aria-controls="dstage" aria-expanded="false">Change stage</button></div>
+      <div class="curstep" id="curstep" aria-live="polite">${currentStepHtml(c, s)}</div>
+      <form class="form" id="cform">
+        <div class="full pact" id="dacts"${s.acts.length ? "" : " hidden"}>${actsHtml(c, s)}</div>
+        <div class="full dreject" id="dreject" hidden><textarea class="fit oneline" rows="1" placeholder="Reason" aria-label="Reason" data-ol="1" data-rejwhy></textarea>
+          <div class="pact"><button type="button" class="btn small" data-rej="sent">Decline sent</button><button type="button" class="btn ghost small" data-rej="later">Decline to send</button><button type="button" class="linkbtn small" data-rej="withdrew">They withdrew</button><button type="button" class="linkbtn small" data-rej="cancel">Cancel</button></div></div>
+        <label class="full" id="dstage" hidden><span class="lbl">Stage</span>${stageSelect(c)}</label>
+        <ul class="full dsteps">
+          <li class="dstep" id="dstep-screening">${screenStep(c, c.id)}</li><li class="dstep" id="dstep-interview">${decisionStep(c, "interview")}</li><li class="dstep" id="dstep-second">${decisionStep(c, "second")}</li>
+        </ul>
+        <details class="fold plain full notesfold" data-fold="step"><summary><span>${isClosedStage(c) ? "Last note" : "Follow-up"}</span><span class="notesprev">${h(stepPrev(c))}</span></summary>
+          <label><span class="lbl">Due</span>${dateField("due", c.due)}<span class="duelate" data-duelate>${lateSay(daysLate(c))}</span></label>
+          <label class="full"><span class="lbl">Follow-up note</span><textarea name="next_step" class="fit oneline" rows="2" data-max="168">${h(c.next_step)}</textarea></label></details>
+        <details class="fold plain full notesfold"><summary><span>Notes</span><span class="notesprev">${h(c.notes ? oneLine(c.notes).slice(0, 140) : "")}</span></summary>
+          <label class="full"><span class="lbl">Notes</span><textarea name="notes" rows="12" data-max="4000">${h(c.notes)}</textarea></label></details>
+        ${referral ? `<details class="fold plain more full"><summary>Referral and hire</summary><div class="form inner">
+          <label><span class="lbl">Referred by</span><input name="referred_by" value="${h(c.referred_by)}" placeholder="Who on the team or in our network"></label>
+          <label><span class="lbl">Referral bounty</span><input name="bounty" value="${h(c.bounty)}" placeholder="Blank until Kostya sets it"></label>
+          <label><span class="lbl">Hired on</span>${dateField("hired_at", c.hired_at)}</label>
+          <div class="fieldnote"><span class="lbl">Bounty due</span><span>${c.bounty_due ? h(fmt(c.bounty_due)) + " · hire + 90 days" : (c.referred_by ? "90 days after the hire date" : "Only for referrals")}</span></div></div></details>` : ""}
+        <div class="formfoot full"><span class="saved" id="csaved"></span><button type="submit" class="btn ghost">Save</button></div>
+      </form></section>`;
+  }
   // The Decision panel (5 Nov, with the Decisions of 12 Nov; one Save since the second 14 Nov review). The three steps, then the record's
   // fields, then Save at the panel's foot, which saves everything changed in it: the record's fields that changed (only those) and each
   // step's decision that changed. 1 · Screening is the record's own call and moves the stage as before; 2 · Interview and 3 · Second
   // interview are rows of their own and leave the stage alone. A step before its stage is one quiet line; a call made shows as one line
   // with the name of whoever made it, and Edit (or Change, for someone else's screening call). The row that edits a call always carries the
   // viewer's own name, the person the Worker records; who is meant to decide is a note above it.
+  // (14 Dec 2026) a record's panel is recordPanelHtml's; what follows draws the New candidate form, as it was
   function decisionHtml(c, id) {
+    if (id) return recordPanelHtml(c);
     const title = id ? "Decisions and next step" : "New candidate";
     // A new record (23 Nov audit): its search starts as openCandidate picked it, else "Choose a search", which Add won't pass (a sales
     // designer added from All open roles went to Brand & Content, Kostya's search, and a record's search can't be changed after). The
@@ -1394,7 +1591,8 @@
   const asked = (c, k) => !!(state.secAsk[c.id] || {})[k];
   const cardsOn = (c) => !!rubricOf(c.role_id) && (cardsShown(c) || asked(c, "cards"));
   const wsOn = (c) => wsShown(c) || asked(c, "ws");
-  const sectionList = (c, sheets) => [["cards", "Scorecards", cardsSummary(c), cardsOn(c) ? scoreBlock(c) : ""], ["ws", "Work sample", wsSummary(c), wsBlock(c)],
+  // (the test's tab named as its status reads, "Test assignment": 14 Dec 2026)
+  const sectionList = (c, sheets) => [["cards", "Scorecards", cardsSummary(c), cardsOn(c) ? scoreBlock(c) : ""], ["ws", "Test assignment", wsSummary(c), wsBlock(c)],
     ["msgs", "Messages", msgsSummary(c), messagesHtml(c)], ["app", "Application", appSummary(c), applicationHtml(c)],
     ["earlier", "Earlier calls", earlierSummary(c, sheets.slice(1)), sheets.length > 1 ? earlierHtml(c, sheets.slice(1)) : ""]];
   // The sections someone may need before their step, as one quiet line at the card's end (not on a closed record: its steps are over)
@@ -1430,34 +1628,37 @@
     // the tabs, the Overview's rows and the Open early line follow the parts the card has now; a step the stage now reaches shows
     stepGate(c); drawTabs(c);
   }
-  // 2 · Interview and 3 · Second interview show once the record gets near them (14 Dec 2026, the light card: they were on every card,
-  // a new applicant's and a rejected one's too), or when a call is made there or "Decide now" was opened. Hidden, not taken out: the form's
-  // steps, marks and carried edits still find them.
+  // The calls made, as history (14 Dec 2026, the ATS way: the decision is the Move and Reject buttons, the calls behind them fold to a
+  // line). Screening in full while the record is before Messaged, in a blind batch, opened, or with a call typed or refused in it; else one
+  // line, "Screening  Yana: Hold · Claude: Hold · show". First interview and Second interview: one such line once a call is made there,
+  // nothing before; opened, or with a call typed or refused, the step itself. Hidden, not taken out: the form's steps, marks, carried edits
+  // and the buttons (which press Go or No on the viewer's own row) still find them. The list goes when nothing in it shows.
   function stepGate(c) {
     if (!isOpen(c.id)) return;
-    // 1 · Screening folded to one line once the record is past the intro call (Kostya's points on Maria Cecilia's card, 14 Dec 2026: the
-    // screening calls and their 20 Nov reasons are history at her proposal); a click opens it, and a call typed or refused there keeps it open
+    const busyIn = (li) => !!li.querySelector("[data-dmark].bad, [data-dmark].warn");
+    // the step's one line before it (or none), and the click that opens the step
+    const foldRow = (li, step, label, calls, show) => {
+      let row = li.parentNode.querySelector(`:scope > .dfoldrow[data-for="${step}"]`);
+      if (!show) { if (row) row.remove(); return; }
+      if (!row) { row = document.createElement("li"); row.className = "dstep dfoldrow"; row.dataset.for = step; li.before(row); }
+      row.innerHTML = `<button type="button" class="dlater" data-dunfold aria-expanded="false" title="Show the calls and reasons"><span class="lbl">${h(label)}</span><span class="muted small">${h(calls.join(" · ") || "no call")} · show</span></button>`;
+      row.querySelector("[data-dunfold]").addEventListener("click", () => { state.dOpen[`${c.id}|${step}`] = true; stepGate(c); const b = $(`#dstep-${step} button:not([hidden])`); if (b) b.focus(); });
+    };
     const sli = $("#dstep-screening");
     if (sli && sli.parentNode) {
-      const fold = reachedIdx(c) >= stageIdx("interview done") && !blindNow(c) && !state.dOpen[`${c.id}|screening`] && !sli.querySelector("[data-dmark].bad, [data-dmark].warn");
-      let row = sli.parentNode.querySelector(":scope > .dfoldrow");
-      if (fold) {
-        const rs = reasonsOf(c), calls = rs ? rs.filter((r) => r.call).map((r) => `${firstName(r.by)}: ${r.call}`) : c.your_call ? [`${callBy(c) ? firstName(callBy(c)) + ": " : ""}${c.your_call}`] : [];
-        if (!row) { row = document.createElement("li"); row.className = "dstep dfoldrow"; sli.before(row); }
-        row.innerHTML = `<button type="button" class="dlater" data-dunfold aria-expanded="false" title="Show the screening calls and reasons"><span class="lbl">1 · Screening</span><span class="muted small">${h(calls.join(" · ") || "no call")} · show</span></button>`;
-        row.querySelector("[data-dunfold]").addEventListener("click", () => { state.dOpen[`${c.id}|screening`] = true; stepGate(c); const b = $("#dstep-screening button:not([hidden])"); if (b) b.focus(); });
-        sli.hidden = true;
-      } else { if (row) row.remove(); sli.hidden = false; }
+      const fold = reachedIdx(c) >= stageIdx("messaged") && !blindNow(c) && !state.dOpen[`${c.id}|screening`] && !busyIn(sli);
+      const rs = reasonsOf(c), calls = rs ? rs.filter((r) => r.call).map((r) => `${firstName(r.by)}: ${r.call}`) : c.your_call ? [`${callBy(c) ? firstName(callBy(c)) + ": " : ""}${c.your_call}`] : [];
+      foldRow(sli, "screening", "Screening", calls.concat(c.agent_call && !blindNow(c) ? [`Claude: ${c.agent_call}`] : []), fold);
+      sli.hidden = fold;
     }
-    for (const [step, from] of [["interview", "messaged"], ["second", "interview done"]]) {
+    for (const step of ["interview", "second"]) {
       const li = $("#dstep-" + step); if (!li) continue;
-      // a closed record keeps a step it reached (a No after the interview goes in 2 · Interview, also once Rejected is set: review, 14 Dec),
-      // and a step with a call typed or refused stays in sight
-      const busy = !!li.querySelector("[data-dmark].bad, [data-dmark].warn");
-      const on = busy || decOf(c, step).length > 0 || !!state.dOpen[`${c.id}|${step}`]
-        || (isClosedStage(c) ? reachedIdx(c) >= stageIdx(DFROM[step]) : reachedIdx(c) >= stageIdx(from));
+      const on = busyIn(li) || !!state.dOpen[`${c.id}|${step}`], calls = decOf(c, step).filter((d) => d.call).map((d) => `${firstName(d.by)}: ${d.call}`);
+      foldRow(li, step, DSTEPS[step], calls, !on && calls.length > 0);
       li.hidden = !on;
     }
+    const ul = sli && sli.parentNode;
+    if (ul) ul.hidden = ![...ul.children].some((x) => !x.hidden);
   }
   // The Decision panel's form: one Save for everything in it (14 Nov review: four Saves, and the biggest one, pinned at the panel's foot, left
   // the interview decisions picked above it unsaved while it said "Saved"). Only what changed since the form was drawn is sent, so an
@@ -1492,6 +1693,8 @@
       const any = Object.keys(changed()).length || decRows().some(rowDirty);
       if (any && !saving && !saved.classList.contains("bad")) say("Not saved yet");
       else if (!any && saved.textContent === "Not saved yet") say("");
+      // (14 Dec 2026) a record's Save is quiet until something changed or a save is under way: at rest the forward button is the one dark one
+      const sb = id && f.querySelector('.formfoot button[type="submit"]'); if (sb) sb.classList.toggle("ghost", !any && !saving);
     };
     // a step's edit row shown (Edit, Change, Add, Decide now) or put back (Cancel), and its values back to what is stored
     const show = (step, on) => { const row = f.querySelector(`[data-dedit-row="${step}"]`), ro = f.querySelector(`[data-dro="${step}"]`), add = f.querySelector(`[data-dadd="${step}"]`);
@@ -1523,16 +1726,88 @@
         if (el.tagName === "SELECT" && ![...el.options].some((o) => o.value === v)) el.add(new Option(v, v), 0);
         el.value = v; init[k] = el.value;
         if (el.tagName === "TEXTAREA") fitArea(el);
-        if (k === "notes") { const p = f.querySelector(".notesfold .notesprev"); if (p) p.textContent = v.trim() ? oneLine(v).slice(0, 140) : "none yet"; }
+        // (14 Dec 2026: an empty fold's line is empty, no "none yet"; the Follow-up line is a person's note only, stepPrev)
+        if (k === "notes") { const p = f.querySelector(".notesfold:not([data-fold]) .notesprev"); if (p) p.textContent = v.trim() ? oneLine(v).slice(0, 140) : ""; }
+        if (k === "next_step") { const p = f.querySelector('.notesfold[data-fold="step"] .notesprev'); if (p) p.textContent = stepPrev(c); }
       }
       if (!screenDirty()) redraw("screening");
     };
-    const LABELS = { your_call: "1 · Screening", your_reason: "1 · Screening", stage: "Stage", due: "Due", next_step: "Next step", notes: "Notes", referred_by: "Referred by", bounty: "Referral bounty", hired_at: "Hired on" };
-    Object.assign(f, { _marks: marks, _show: show, _reset: reset,
-      _what: () => id ? [...new Set(Object.keys(changed()).map((k) => LABELS[k] || k).concat(decRows().filter(rowDirty).map((r) => DSTEPS[r.dataset.dstep])))] : Object.values(changed()).some(Boolean) ? ["the new candidate"] : [],
+    // (14 Dec 2026: the steps' plain names, and the free text is the Follow-up note)
+    const LABELS = { your_call: "Screening", your_reason: "Screening", stage: "Stage", due: "Due", next_step: "Follow-up note", notes: "Notes", referred_by: "Referred by", bounty: "Referral bounty", hired_at: "Hired on" };
+    Object.assign(f, { _marks: marks, _show: show, _reset: reset, _busy: () => saving > 0,
+      // (the Reject reason typed and not sent counts too: review, 14 Dec)
+      _what: () => id ? [...new Set(Object.keys(changed()).map((k) => LABELS[k] || k).concat(decRows().filter(rowDirty).map((r) => DSTEPS[r.dataset.dstep])))].concat(rejTyped() ? ["Reject reason"] : []) : Object.values(changed()).some(Boolean) ? ["the new candidate"] : [],
       _edits: () => ({ cid: id, fields: changed(), decs: Object.fromEntries(decRows().filter(rowDirty).map((r) => [r.dataset.dstep, rowVal(r)])) }) });
     bindDecisions(c);
     f.addEventListener("input", marks);
+    // ---------- the panel's buttons (14 Dec 2026, the ATS way) ----------
+    // Each fills the fields and steps the form already has, then sends the one Save: nothing new is stored, so the robots, the Worker's
+    // rules, the weekly numbers and the notices read what they always read. Move sets the next stage (and, at a decision, presses the
+    // viewer's own Go there); Mark Rejected and a done stage set the stage; Reject opens its reason and exits; Score it and Message 1 open
+    // their tab; Change stage shows the Stage picker.
+    const panel = f.closest(".decision"), dstage = panel && panel.querySelector("#dstage"), stageBtn = panel && panel.querySelector('.curhd [data-act="stage"]');
+    const showStage = (on) => { if (!dstage) return; dstage.hidden = !on; if (stageBtn) stageBtn.setAttribute("aria-expanded", on); };
+    // (a stage the picker doesn't offer, an older Worker's list, is added, so the value set is the one sent)
+    const setStage = (v) => { const s = f.elements.stage; if (!s || !v) return; if (![...s.options].some((o) => o.value === v)) s.add(new Option(stageLabel(v), v), 0); s.value = v; };
+    // the viewer's own row at a step, its Go or No pressed and the reason in it, as clicks there would
+    const pressRow = (step, call, reason) => { const row = f.querySelector(`.drow[data-dstep="${step}"]`); if (!row) return false;
+      press(row, "dec-" + step, call); if (reason != null) $("textarea", row).value = reason; $("[data-dmark]", row).classList.remove("bad"); return true; };
+    const go = (kind) => { f.dataset.act = kind; marks(); f.requestSubmit(); };
+    // Reject at the stage the record is at: the screening call (for whoever calls here), the First interview's No, or from the test on the
+    // Second interview's (its deciders only). Decline to send keeps the stage, so only where a call alone doesn't reject (past Shortlisted)
+    // and the viewer's call is the record's: the viewer is the recruiter, or the recruiter has none.
+    const rejectPlan = () => {
+      const st = c.stage || "applied", role = roleOf(c.role_id), me = (state.boot || {}).who || "";
+      if (["interview booked", "interview done"].includes(st)) return { step: "interview", may: !!f.querySelector('.drow[data-dstep="interview"]'), later: true };
+      if (["work sample", "2nd interview booked", "2nd interview done", "references", "offer"].includes(st)) return { step: "second", may: !!f.querySelector('.drow[data-dstep="second"]'), later: true };
+      const rec = loginOf(role.recruiter), rs = reasonsOf(c), recCalled = !!rec && (rs ? rs.some((r) => loginOf(r.by) === rec && r.call) : loginOf(callBy(c)) === rec && !!c.your_call);
+      return { step: "screening", may: !!f.elements.your_call, later: !["applied", "triaged", "confirmed"].includes(st) && (!rec || loginOf(me) === rec || !recCalled) };
+    };
+    const rj = panel && panel.querySelector("#dreject"), why = rj && rj.querySelector("[data-rejwhy]"), dacts = panel && panel.querySelector("#dacts");
+    const rejTyped = () => !!(rj && !rj.hidden && why && why.value.trim());
+    // the Decline exits wait for the reason where today's rules need one: any No, a screening Decline that differs from Claude's call
+    const rejSync = () => { if (!rj) return; const p = rejectPlan(), claude = c.agent_call && !blindNow(c) ? c.agent_call : "", has = !!oneLine(why.value).trim();
+      const need = p.step !== "screening" || (!!claude && claude !== "Decline");
+      rj.querySelectorAll('[data-rej="sent"], [data-rej="later"]').forEach((b) => { b.hidden = !p.may || rj.dataset.only === "withdrew" || (b.dataset.rej === "later" && !p.later); b.disabled = need && !has; }); };
+    const rejShow = (on, only) => { if (!rj) return; rj.hidden = !on; rj.dataset.only = on ? only || "" : "";
+      if (dacts) { dacts.hidden = on || !dacts.children.length; const rb = dacts.querySelector('[data-act="reject"]'); if (rb) rb.setAttribute("aria-expanded", on); }
+      if (on) { rejSync(); why.focus(); fitArea(why); } else why.value = ""; };
+    if (why) { why.addEventListener("input", () => { fitArea(why); rejSync(); });
+      why.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) e.preventDefault(); }); }  // one line
+    if (panel && id) panel.addEventListener("click", (e) => {
+      const b = e.target.closest && e.target.closest("[data-act], [data-rej]");
+      if (!b || !panel.contains(b) || b.disabled) return;
+      const a = b.dataset.act, r = b.dataset.rej;
+      if (a === "stage") { const on = !!dstage && dstage.hidden; showStage(on); if (on && f.elements.stage) f.elements.stage.focus(); return; }
+      if (a === "reject") { rejShow(true, b.dataset.only); return; }
+      if (a === "msg1") { selectTab("msgs", true); return; }
+      if (a === "score") {  // as the line at the card's end did (bindLater), on the stage to score
+        // a scorecard being typed stays as it is: the click only goes back to it (review, 14 Dec: a second click threw the typing away)
+        const open = $("#scform");
+        if (open) { selectTab("cards", true); open.scrollIntoView({ block: "nearest" }); return; }
+        state.secAsk[c.id] = { ...(state.secAsk[c.id] || {}), cards: true };
+        if (b.dataset.cardstage) { state.cardStage[c.id] = b.dataset.cardstage; state.cardEdit = null; }
+        const sb = $("#scoreblock"); if (sb) { sb.outerHTML = scoreBlock(c); bindScoreBlock(c); } else syncSections(c);
+        selectTab("cards", true); return;
+      }
+      if (a === "move") {
+        const step = b.dataset.gostep;
+        setStage(b.dataset.to);
+        if (step && !decOf(c, step).some((d) => d.by === (state.boot || {}).who && d.call === "Go")) pressRow(step, "Go");
+        go("move"); return;
+      }
+      if (r === "cancel") { rejShow(false); const rb = dacts && dacts.querySelector('[data-act="reject"]'); if (rb) rb.focus(); return; }
+      if (r) {
+        const p = rejectPlan(), reason = oneLine(why.value).trim();
+        if (r === "withdrew") { setStage("withdrawn"); if (reason && f.elements.next_step) f.elements.next_step.value = reason; go("reject"); return; }
+        if (!p.may) return;
+        // (a reason already stored stays when none is typed: review, 14 Dec)
+        if (p.step === "screening") { f.elements.your_call.value = "Decline"; press(f, "yourcall", "Decline"); if (reason) f.elements.your_reason.value = reason; }
+        else pressRow(p.step, "No", reason);
+        if (r === "sent") setStage("declined");
+        go("reject");
+      }
+    });
     // Notes (10 Dec 2026, Yana: "I'll now be writing longer notes after intro calls, and the current window is very small"): 12 lines to
     // start (rows), sized to its text when drawn (fitArea; its data-max is past any cap, so studio.css's max-height decides, also when sync or
     // apply puts a text in it), then taller as she types (growArea), with the line typed kept clear of the Save bar
@@ -1543,10 +1818,16 @@
     }
     // Notes folded to one line on a card (14 Dec 2026, the light card): opened, the box is fitted to its text and kept clear of the Save bar;
     // the line follows what is typed, so a change shows folded too
-    const nf = f.querySelector("details.notesfold");
+    const nf = f.querySelector("details.notesfold:not([data-fold])");
     if (nf && notes) {
       nf.addEventListener("toggle", () => { if (nf.open) { fitArea(notes); requestAnimationFrame(() => clearOfFoot(notes)); } });
-      notes.addEventListener("input", () => { const p = nf.querySelector(".notesprev"); if (p) p.textContent = notes.value.trim() ? oneLine(notes.value).slice(0, 140) : "none yet"; });
+      notes.addEventListener("input", () => { const p = nf.querySelector(".notesprev"); if (p) p.textContent = notes.value.trim() ? oneLine(notes.value).slice(0, 140) : ""; });
+    }
+    // The Follow-up fold (14 Dec 2026): Due and the Follow-up note, the same way; its line is what is typed, else a person's stored note
+    const fu = f.querySelector('details.notesfold[data-fold="step"]'), step = f.elements.next_step;
+    if (fu && step) {
+      fu.addEventListener("toggle", () => { if (fu.open) { fitArea(step); requestAnimationFrame(() => clearOfFoot(step)); } });
+      step.addEventListener("input", () => { const p = fu.querySelector(".notesprev"); if (p) p.textContent = step.value === String(c.next_step || "") ? stepPrev(c) : oneLine(step.value).slice(0, 140); });
     }
     // A new record's heading and whose call it is follow the search picked (23 Nov audit: they stayed the first search's, "Brand & Content"
     // and "Kostya makes this call" over a sales designer); a call and a reason already picked stay
@@ -1564,22 +1845,29 @@
       for (const [k, v] of Object.entries(edits.append || {})) { const el = f.elements[k]; if (!el || el instanceof RadioNodeList || !v) continue; el.value = el.value.trim() ? `${el.value.trimEnd()}\n\n${v}` : v; if (el.tagName === "TEXTAREA") fitArea(el); }
       // (a viewer with no screening row of their own on this record, D2, gets no call carried)
       if (edits.fields && ("your_call" in edits.fields || "your_reason" in edits.fields) && f.elements.your_call) {
-        state.dOpen[`${c.id}|screening`] = true; stepGate(c);  // (a folded 1 · Screening opens for the call carried to it)
+        state.dOpen[`${c.id}|screening`] = true; stepGate(c);  // (a folded Screening opens for the call carried to it)
         press(f, "yourcall", f.elements.your_call.value); show("screening", true); }
-      // (a carried Notes text opens its fold, so what is still to be saved is in sight)
-      const nfold = f.querySelector("details.notesfold");
+      // (a carried Notes text opens its fold, so what is still to be saved is in sight; 14 Dec 2026: so does a carried Due or Follow-up note,
+      // and a carried stage shows the Stage picker)
+      const nfold = f.querySelector("details.notesfold:not([data-fold])");
       if (nfold && ("notes" in (edits.fields || {}) || (edits.append || {}).notes)) { nfold.open = true; const p = nfold.querySelector(".notesprev"); if (p && f.elements.notes) p.textContent = oneLine(f.elements.notes.value).slice(0, 140); }
+      const ufold = f.querySelector('details.notesfold[data-fold="step"]');
+      if (ufold && ("next_step" in (edits.fields || {}) || "due" in (edits.fields || {}))) { ufold.open = true; const p = ufold.querySelector(".notesprev"); if (p && f.elements.next_step) p.textContent = oneLine(f.elements.next_step.value).slice(0, 140); }
+      if ("stage" in (edits.fields || {})) showStage(true);
       for (const [step, v] of Object.entries(edits.decs || {})) {
-        const sli = $("#dstep-" + step); if (sli) sli.hidden = false;  // a step the stage hasn't reached yet, shown for the call carried to it
         if (!f.querySelector(`.drow[data-dstep="${step}"]`)) { state.dOpen[`${c.id}|${step}`] = true; redraw(step); }
+        state.dOpen[`${c.id}|${step}`] = true;  // a step folded or not reached yet, shown for the call carried to it
         const row = f.querySelector(`.drow[data-dstep="${step}"]`); if (!row) continue;
         show(step, true); press(row, "dec-" + step, v.call); $("textarea", row).value = v.reason; fitArea($("textarea", row));
       }
+      if (Object.keys(edits.decs || {}).length) stepGate(c);
       marks();
     };
     if (carry) { apply(carry); if (carry.msg) say(carry.msg, true); }
     f.addEventListener("submit", async (e) => {
       e.preventDefault();
+      // (14 Dec 2026) a click on Move, Mark Rejected, a done stage or a Reject exit filled the fields and steps and sends this same save
+      const act = f.dataset.act || ""; delete f.dataset.act;
       const raw = changed(), data = { ...raw };
       ["due", "hired_at"].forEach((k) => { if (k in data && !data[k] && c[k] && !dayOf(c[k])) delete data[k]; });  // see dateField
       ["next_step", "your_reason"].forEach((k) => { if (typeof data[k] === "string") data[k] = oneLine(data[k]); });  // one line, as the fields always held
@@ -1614,13 +1902,15 @@
       const decs = decRows().filter(rowDirty).map((row) => ({ row, step: row.dataset.dstep, ...rowVal(row) }));
       // a No needs its reason: nothing goes until it has one
       const noReason = decs.find((d) => d.call === "No" && !d.reason);
-      if (noReason) { const m = $("[data-dmark]", noReason.row); m.textContent = "Add the reason for the No"; m.classList.remove("warn"); m.classList.add("bad"); $("textarea", noReason.row).focus(); say("Not saved: a No needs its reason", true); return; }
-      // so does a screening call of one's own that differs from Claude's (needsReason)
-      if (needsReason()) { const m = f.querySelector("[data-dscreen] [data-dmark]"); if (m) { m.textContent = "Add the reason: your call differs from Claude's."; m.classList.remove("warn"); m.classList.add("bad"); }
-        f.elements.your_reason.focus(); say("Not saved: a call that differs from Claude's needs its reason", true); return; }
-      // A screening Decline once the interviews have begun is asked about first: a No after an interview is 2 · Interview's (23 Nov audit:
-      // five Brand & Content records at the test or past the first interview still carried a screening Decline as the record's call)
-      if (data.your_call === "Decline" && reachedIdx(c) >= stageIdx("interview booked") && !confirm("A No after the interview goes in 2 · Interview. Save Decline as your screening call anyway?")) return;
+      // (14 Dec 2026: the step is shown first, as it may be folded)
+      if (noReason) { const m = $("[data-dmark]", noReason.row); m.textContent = "Add the reason for the No"; m.classList.remove("warn"); m.classList.add("bad"); stepGate(c); $("textarea", noReason.row).focus(); say("Not saved: a No needs its reason", true); return; }
+      // so does a screening call of one's own that differs from Claude's (needsReason); the text names the viewer, never "your" (14 Dec 2026)
+      if (needsReason()) { const m = f.querySelector("[data-dscreen] [data-dmark]"); if (m) { m.textContent = `Add the reason: ${firstName(state.boot.who)}'s call differs from Claude's.`; m.classList.remove("warn"); m.classList.add("bad"); }
+        stepGate(c); f.elements.your_reason.focus(); say("Not saved: a call that differs from Claude's needs its reason", true); return; }
+      // A screening Decline once the interviews have begun is asked about first: a No after an interview is the First interview's (23 Nov
+      // audit: five Brand & Content records at the test or past the first interview still carried a screening Decline as the record's call).
+      // Not for the panel's own buttons (14 Dec 2026): a Reject picks the step the stage is at; the question stays for edits in the steps.
+      if (!act && data.your_call === "Decline" && reachedIdx(c) >= stageIdx("interview booked") && !confirm(`After the interview, a No goes under First interview. Save Decline as ${firstName(state.boot.who)}'s screening call anyway?`)) return;
       if (!Object.keys(data).length && !decs.length) { say(saved.textContent === "Saved" ? "Saved" : "Nothing changed"); return; }
       // An existing record saves in the background: the change shows at once (the record stays where it is and can be closed straight
       // away), the requests run on, and the card and the list behind follow what was stored when they answer. The stage shows the way the
@@ -1635,6 +1925,9 @@
         local.stage = recCall === "Decline" ? "declined" : recCall === "Shortlist" ? "confirmed" : c.agent_call ? "triaged" : "applied";
       if ("stage" in data) data.stage_was = init.stage || "applied";
       Object.assign(c, local);
+      // (14 Dec 2026) the Current step reads these at once; the record read after the save brings the Worker's own
+      if ("stage" in local && local.stage !== (before.stage || "applied")) c.stage_at = new Date().toISOString();
+      if ("next_step" in local) c.step_by = state.boot.who;
       if (after) Object.assign(c, { call_by: after.callBy, reason_by: after.reasonBy });
       else if (called) c.call_by = data.your_call ? state.boot.who : "";  // the Worker records who made the call; the step shows it at once
       Object.assign(init, raw);
@@ -1642,8 +1935,11 @@
       const decBefore = decs.map((d) => d.row.dataset.init);
       decs.forEach((d) => { d.row.dataset.init = JSON.stringify({ call: d.call, reason: d.reason }); const m = $("[data-dmark]", d.row); m.textContent = "Saving…"; m.classList.remove("warn", "bad"); });
       delete f.dataset.dirty;
-      saving++; say("Saving…");
-      if (Object.keys(data).length) { setHead(c, wasBlind); setNow(c); if (called || reasoned) redraw("screening"); }  // Claude's call stays hidden until a blind record is saved
+      saving++; say("Saving…"); marks();
+      if (Object.keys(data).length) { setHead(c, wasBlind); if (called || reasoned) redraw("screening"); }  // Claude's call stays hidden until a blind record is saved
+      // (a Reject's reason is in the fields and steps now, so its box empties and closes with the line)
+      if (act === "reject") { const t = $("#dreject [data-rejwhy]"); if (t) t.value = ""; }
+      setNow(c);  // (14 Dec 2026: the line at once, its buttons held until the save answers)
       render(true);
       const quietly = (p) => p.then(() => ({ ok: true }), (err) => ({ ok: false, err }));
       const [rec, ...dres] = await Promise.all([Object.keys(data).length ? quietly(api("candidates/" + id, "PATCH", data)) : null,
@@ -1655,7 +1951,7 @@
         if (reasoned) { if (reasonsBefore) state.reasonBy[c.id] = reasonsBefore; else delete state.reasonBy[c.id]; }
         const err = rec.err, moved = err && err.status === 409 && err.data && err.data.stage;
         if (moved) {  // the stage changed while the card was open: nothing of the record was written; the card is drawn again from what is stored, with the rest still typed in it
-          const { stage, ...rest } = raw, msg = `Not saved: the stage changed while the card was open (it is ${stageLabel(moved)} now). Your other changes are still here: check the stage and save again.`;
+          const { stage, ...rest } = raw, msg = `Not saved: the stage changed while the card was open (it is ${stageLabel(moved)} now). The other changes are still here: check the stage and save again.`;
           dres.forEach((r, i) => { if (!r.ok) decs[i].row.dataset.init = decBefore[i]; });
           if (isOpen(id) && f.isConnected) {
             const later = f._edits(); delete later.fields.stage;  // and whatever was typed while the save was under way
@@ -1695,12 +1991,17 @@
           if (wasBlind !== blindNow(c)) { const rb = $("#sec-read .rsec-b"); if (rb) rb.innerHTML = readBlock(c); setSum("read", readSummary(c));
             const ov = $("#ovread"); if (ov) ov.innerHTML = readLight(c) + answersLight(c); }
         }
+        // (14 Dec 2026) the steps' lines and the Current step follow every save, a decision's alone too; a step refused stays in sight
+        stepGate(c); setNow(c);
         setHead(c);
         say(failed.length ? `Not saved: ${failed.join(", ")}` : "Saved", !!failed.length);
         marks();
         if (failed.length) notice("");
       } else if (failed.length) notice(`${c.name}: not saved (${failed.join(", ")}). Open the record and save again.`, true);
       forget(); await render(true);
+      // the scorecards come back with the record still open, so the Current step and the Scorecards tab keep them (review, 14 Dec: after a
+      // save "Scores owed" and "Score it" came back over cards already saved)
+      if (isOpen(id)) { try { await need("cards"); } catch (e2) {} if (isOpen(id)) setNow(c); }
     });
   }
   // Decisions after screening. Interview: Go or No with a reason (needed for a No); whoever saves it is recorded, and each person has one.
@@ -1708,9 +2009,11 @@
   // only their own; everyone else's shows as it was saved. Robots never write these, and they don't move the stage.
   // Since the second 14 Nov review a call made shows as one line (pill, reason, day, as everyone else's), the panel's Save saves every step,
   // and a step before its stage is one quiet line.
-  const DSTEPS = { interview: "2 · Interview", second: "3 · Second interview" };
+  // (14 Dec 2026: the steps by the stage groups' names, no numbers; a row names the person, "Yana", and the button "Add Yana's call")
+  const DSTEPS = { interview: "First interview", second: "Second interview" };
   const decOf = (c, step) => decsOf(c).filter((d) => d.step === step).sort((a, b) => (a.at || "").localeCompare(b.at || ""));
   const myCall = () => `${firstName(state.boot.who)}'s call`;
+  const notMade = (by) => `<div class="drow ro"><span class="dwho">${h(firstName(by))}</span><span class="muted small">not made yet</span></div>`;
   // A call made, as one line: whose, the call, the reason, the day; on one's own, Edit (Change on someone else's screening call, which the
   // record holds once)
   const roLine = (step, label, call, reason, at, act) => `<div class="drow ro"${act ? ` data-dro="${step}"` : ""}><span class="dwho">${h(label)}</span>${pill(call, callKind(call))}${act ? `<button type="button" class="linkbtn small dedit-btn" data-dedit="${step}">${h(act)}</button>` : ""}
@@ -1748,13 +2051,15 @@
   function screenStep(c, id) {
     const me = state.boot.who, by = callBy(c), made = !!(id && c.your_call), rec = roleOf(c.role_id).recruiter;
     // (23 Nov audit: Kostya's screening Declines stood on five Brand & Content records at the test or past the first interview)
-    const pastNote = (open) => id && reachedIdx(c) >= stageIdx("interview booked") ? `<span class="dnote" data-dnote${open ? "" : " hidden"}>A No after the interview goes in 2 · Interview.</span>` : "";
-    // Claude's call on the step's own line, and the rule it carries in the reason's placeholder (one line, not two, in the 320px panel)
+    const pastNote = (open) => id && reachedIdx(c) >= stageIdx("interview booked") ? `<span class="dnote" data-dnote${open ? "" : " hidden"}>After the interview, a No goes under First interview.</span>` : "";
+    // Claude's call (14 Dec 2026, plain rows): on a record a row of its own after the people's, "Claude  Hold"; each row names the person
+    // ("Yana"), and the reason's box reads "Reason", the rule it carries in its label. The New candidate form keeps its words (no Claude
+    // call there, and "1 · Screening").
     const claude = id && c.agent_call && !blindNow(c) ? c.agent_call : "";
-    const label = `<span class="lbl">1 · Screening${claude ? `<span class="dclaude" title="Claude suggests ${h(claude)}. A call that differs needs its reason."> · Claude: ${h(claude)}</span>` : ""}</span>`;
-    const phCall = claude ? `Reason, needed if not ${claude}` : "Reason";
-    const editRow = (call, reason, open) => `<div class="dedit" data-dedit-row="screening"${open ? "" : " hidden"}><div class="drow" data-dscreen><span class="dwho">${h(myCall())}</span>${seg("yourcall", [["Shortlist", "Shortlist"], ["Hold", "Hold"], ["Decline", "Decline"]], call || "")}<input type="hidden" name="your_call" value="${h(call || "")}">
-        <textarea name="your_reason" class="fit oneline" rows="1" placeholder="${h(phCall)}" aria-label="Reason for ${h(myCall().toLowerCase())}${claude ? `, needed when it differs from Claude's ${h(claude)}` : ""}">${h(reason || "")}</textarea>
+    const label = `<span class="lbl">${id ? "Screening" : "1 · Screening"}</span>`;
+    const claudeRow = claude ? `<div class="drow ro"><span class="dwho">Claude</span>${pill(claude, callKind(claude))}</div>` : "";
+    const editRow = (call, reason, open) => `<div class="dedit" data-dedit-row="screening"${open ? "" : " hidden"}><div class="drow" data-dscreen><span class="dwho">${h(id ? firstName(me) : myCall())}</span>${seg("yourcall", [["Shortlist", "Shortlist"], ["Hold", "Hold"], ["Decline", "Decline"]], call || "")}<input type="hidden" name="your_call" value="${h(call || "")}">
+        <textarea name="your_reason" class="fit oneline" rows="1" placeholder="Reason" aria-label="Reason for ${h(myCall().toLowerCase())}${claude ? `, needed when it differs from Claude's ${h(claude)}` : ""}">${h(reason || "")}</textarea>
         <span class="dact"><span class="saved" data-dmark></span>${open ? "" : `<button type="button" class="linkbtn small" data-dcancel="screening">Cancel</button>`}</span></div></div>`;
     const rows = id ? reasonsOf(c) : null;
     if (rows) {
@@ -1764,13 +2069,14 @@
       const mine = shown.find((r) => r.by === me), may = !!mine || callsHere(c), none = !shown.some((r) => r.call);
       // the record's call (the recruiter's, else the latest) carries a quiet mark when more than one person has made one
       const many = shown.filter((r) => r.call).length > 1;
-      const line = (r) => `<div class="drow ro"${r.by === me ? ` data-dro="screening"` : ""}><span class="dwho">${h(r.by ? `${firstName(r.by)}'s call` : r.call ? "Earlier call" : "Earlier reason")}</span>${r.call ? pill(r.call, callKind(r.call)) : `<span class="muted small">no call</span>`}${r.by === me ? `<button type="button" class="linkbtn small dedit-btn" data-dedit="screening" aria-label="Edit your call">Edit</button>` : ""}
-        <span class="dreason">${h(r.reason)}${r.call_at || r.at ? `${r.reason ? " " : ""}<span class="cmeta">${h(fmt(r.call_at || r.at))}${many && r.call && r.by === by ? " · the record's call" : ""}</span>` : ""}</span></div>`;
-      // the viewer's row is open while nobody has made a call and they have no row of their own; else behind Edit or "Add <name>'s call"
-      const open = may && !mine && none;
-      const note = !mine && none && rec && rec !== me ? `<span class="dnote">${h(firstName(rec))} makes this call.</span>` : !may && none ? `<span class="dnote">No call yet.</span>` : "";
+      const line = (r) => `<div class="drow ro"${r.by === me ? ` data-dro="screening"` : ""}><span class="dwho">${h(r.by ? firstName(r.by) : r.call ? "Earlier call" : "Earlier reason")}</span>${r.call ? pill(r.call, callKind(r.call)) : `<span class="muted small">no call</span>`}${r.by === me ? `<button type="button" class="linkbtn small dedit-btn" data-dedit="screening" aria-label="Edit ${h(myCall())}">Edit</button>` : ""}
+        <span class="dreason">${h(r.reason)}${r.call_at || r.at ? `${r.reason ? " " : ""}<span class="cmeta">${h(fmt(r.call_at || r.at))}${many && r.call && r.by === by ? " · sets the stage" : ""}</span>` : ""}</span></div>`;
+      // the viewer's row is open while nobody has made a call and they have no row of their own; else behind Edit or "Add <name>'s call".
+      // Whose call it is, while nobody has made one, is a row: "Yana  not made yet" (14 Dec 2026)
+      const open = may && !mine && none, owner = rec || leadEmail(roleOf(c.role_id));
+      const note = !mine && none && rec && rec !== me ? notMade(rec) : !may && none && owner ? notMade(owner) : "";
       const add = may && !mine && !open ? `<button type="button" class="linkbtn small dadd" data-dadd="screening">Add ${h(myCall())}</button>` : "";
-      return `${label}${note}${shown.filter((r) => r.by !== me).map(line).join("")}${mine ? line(mine) : ""}${add}${may ? pastNote(open) + editRow(mine && mine.call, mine && mine.reason, open) : ""}`;
+      return `${label}${note}${shown.filter((r) => r.by !== me).map(line).join("")}${mine ? line(mine) : ""}${claudeRow}${add}${may ? pastNote(open) + editRow(mine && mine.call, mine && mine.reason, open) : ""}`;
     }
     // an older Worker, or a new record: the record's one call and reason, as before (Change on someone else's only for whoever makes calls here).
     // A new record's call row is for whoever makes calls on its search, as on a record (D2; 23 Nov, third review: the Add form gave it to
@@ -1778,40 +2084,41 @@
     // call."); anyone else reads whose call it is, and the Add sends no call of theirs. No search picked yet: no row, until one is.
     const may = id ? (made && by === me) || callsHere(c) : !!c.role_id && callsHere(c);
     const lead = !id && !rec ? leadEmail(roleOf(c.role_id)) : "", caller = rec && rec !== me ? rec : lead && lead !== me ? lead : "";
+    // (on a record, 14 Dec 2026: whose call it is as a "not made yet" row, rows by first name, Claude's row after them)
     const note = made ? (by && by !== me && may ? `<span class="dnote" data-dnote hidden>Saving replaces ${h(firstName(by))}'s call.</span>` : "")
-      : caller ? `<span class="dnote">${h(firstName(caller))} makes this call.</span>` : !may && (id || c.role_id) ? `<span class="dnote">No call yet.</span>` : "";
-    return `${label}${made ? roLine("screening", by ? `${firstName(by)}'s call` : "Call", c.your_call, c.your_reason, "", !may ? "" : by && by !== me ? "Change" : "Edit") : ""}${note}
+      : id ? (caller ? notMade(caller) : "")
+      : caller ? `<span class="dnote">${h(firstName(caller))} makes this call.</span>` : !may && c.role_id ? `<span class="dnote">No call yet.</span>` : "";
+    return `${label}${made ? roLine("screening", by ? (id ? firstName(by) : `${firstName(by)}'s call`) : "Call", c.your_call, c.your_reason, "", !may ? "" : by && by !== me ? "Change" : "Edit") : ""}${note}${claudeRow}
       ${may ? pastNote(!made) + editRow(c.your_call, c.your_reason, !made) : ""}`;
   }
   // 2 · Interview from the first interview's booking on, 3 · Second interview from the test assignment on; before that one quiet line, with
   // "Decide now" on an open record for when the stage lags behind what happened (14 Nov review: the two steps took 500px of the panel on
   // every card, a screening one or a rejected one too). Whoever saves an interview decision is recorded, one per person; the second
   // interview's are the role's hiring manager's and Kostya's. Robots never write these, and they don't move the stage.
-  const DFROM = { interview: "interview booked", second: "work sample" }, DLATER = { interview: "from the first interview", second: "after the test" };
+  // (14 Dec 2026: no "Decide now" line before a step's stage: the step shows only opened from its line, and the panel's Move and Reject
+  // press its Go or No; nothing to say before that)
+  const DFROM = { interview: "interview booked", second: "work sample" };
   function decisionStep(c, step) {
     const me = state.boot.who, role = roleOf(c.role_id), all = decOf(c, step), mine = all.find((d) => d.by === me);
     const label = `<span class="lbl">${DSTEPS[step]}</span>`;
-    if (!all.length && reachedIdx(c) < stageIdx(DFROM[step]) && !state.dOpen[`${c.id}|${step}`])
-      return isClosedStage(c) || isClosedRole(role) ? `<div class="dlater">${label}<span class="muted small">${h(DLATER[step])}</span></div>`
-        : `<button type="button" class="dlater" data-dnow="${step}" title="Decide now" aria-label="${h(DSTEPS[step])}, ${h(DLATER[step])}: decide now">${label}<span class="muted small">${h(DLATER[step])}</span></button>`;
+    if (!all.length && reachedIdx(c) < stageIdx(DFROM[step]) && !state.dOpen[`${c.id}|${step}`]) return label;
     const deciders = step === "second" ? [...new Set([leadEmail(role), state.boot.final_call].filter(Boolean))] : [];
     const mayDecide = step === "interview" || deciders.includes(me);
-    const line = (d) => roLine(step, `${firstName(d.by)}'s call`, d.call, d.reason, d.at, d.by === me ? "Edit" : "");
+    // (rows by first name; whose call it is, before it is made, a "not made yet" row: 14 Dec 2026)
+    const line = (d) => roLine(step, firstName(d.by), d.call, d.reason, d.at, d.by === me ? "Edit" : "");
     let rows, note = "";
     if (step === "interview") {
-      rows = all.filter((d) => d.by !== me).map(line).join("") + (mine ? line(mine) : "");
-      if (!all.length && role.recruiter && role.recruiter !== me) note = `${firstName(role.recruiter)} makes this call.`;
+      rows = (!all.length && role.recruiter && role.recruiter !== me ? notMade(role.recruiter) : "") + all.filter((d) => d.by !== me).map(line).join("") + (mine ? line(mine) : "");
     } else {
-      rows = deciders.map((by) => { const d = all.find((x) => x.by === by); return d ? line(d) : by === me ? "" : `<div class="drow ro"><span class="dwho">${h(firstName(by))}'s call</span><span class="muted small">not made yet</span></div>`; }).join("")
+      rows = deciders.map((by) => { const d = all.find((x) => x.by === by); return d ? line(d) : by === me ? "" : notMade(by); }).join("")
         + all.filter((d) => !deciders.includes(d.by)).map(line).join("");  // saved by someone who was the hiring manager then
-      if (!mayDecide) note = `${deciders.map((x) => firstName(x)).join(" and ")} make${deciders.length > 1 ? "" : "s"} this call.`;
     }
     // the viewer's own row: open while it is theirs to take (nobody decided the interview yet; their second-interview call), behind Edit once
     // they decided, behind "Add" while others have and they haven't
     const open = mayDecide && !mine && (step === "second" || !all.length);
     const init = JSON.stringify({ call: mine ? mine.call : "", reason: mine ? mine.reason || "" : "" });
-    const edit = !mayDecide ? "" : `<div class="dedit" data-dedit-row="${step}"${open ? "" : " hidden"}><div class="drow" data-dstep="${step}" data-init="${h(init)}"><span class="dwho">${h(myCall())}</span>${seg("dec-" + step, [["Go", "Go"], ["No", "No"]], mine ? mine.call : "")}
-        <textarea class="dreason fit oneline" rows="1" placeholder="Reason, needed for a No" aria-label="Reason for the ${step === "second" ? "second-interview" : "interview"} decision">${h(mine ? mine.reason : "")}</textarea>
+    const edit = !mayDecide ? "" : `<div class="dedit" data-dedit-row="${step}"${open ? "" : " hidden"}><div class="drow" data-dstep="${step}" data-init="${h(init)}"><span class="dwho">${h(firstName(me))}</span>${seg("dec-" + step, [["Go", "Go"], ["No", "No"]], mine ? mine.call : "")}
+        <textarea class="dreason fit oneline" rows="1" placeholder="Reason" aria-label="Reason for the ${step === "second" ? "second-interview" : "interview"} decision, needed for a No">${h(mine ? mine.reason : "")}</textarea>
         <span class="dact"><span class="saved" data-dmark></span>${open ? "" : `<button type="button" class="linkbtn small" data-dcancel="${step}">Cancel</button>`}</span></div></div>`;
     const add = mayDecide && !mine && !open ? `<button type="button" class="linkbtn small dadd" data-dadd="${step}">Add ${h(myCall())}</button>` : "";
     return `${label}${note ? `<span class="dnote">${h(note)}</span>` : ""}${rows}${edit}${add}`;
@@ -1895,13 +2202,14 @@
     const first = (c.name || "").split(" ")[0], n = list.filter((m) => m.direction === "in").length;
     const one = (m) => `<div class="msg ${m.direction === "in" ? "in" : "out"}"><div class="mmeta">${m.direction === "in" ? h(first) : h(senderOf(m))} · ${h(CHANNEL[m.channel] || m.channel)} · ${h(atWord(m.at))}</div><div class="mbody">${linkify(m.body)}</div></div>`;
     const cut = keep && list.length > keep + 1 ? list.length - keep : 0;
-    return `<div class="convo"><span class="lbl">Conversation · ${list.length} message${list.length > 1 ? "s" : ""}${n ? ` · ${n} from ${h(first)}` : " · no reply yet"}</span>
+    void n;  // (no count line over the conversation: the tab says "Messages N", 14 Dec 2026)
+    return `<div class="convo">
       ${cut ? `<details class="fold plain convomore"><summary>${cut} earlier message${cut > 1 ? "s" : ""}</summary><div class="convolist">${list.slice(0, cut).map(one).join("")}</div></details>` : ""}${list.slice(cut).map(one).join("")}</div>`;
   }
   // The reply draft (28 Oct): Claude drafts the next message to someone who replied (reply_draft) with the step it suggests and why
   // (reply_note). Kostya edits it, sends it himself in the same channel and marks it sent: it joins the conversation and the draft clears.
   const replyChannel = (c) => (msgsOf(c).filter((m) => m.direction === "in").pop() || {}).channel || (c.linkedin ? "linkedin" : "email");
-  const replyHtml = (c) => !c.reply_draft ? "" : `<div class="replydraft" data-rid="${h(c.id)}"><span class="lbl">Your reply · on ${h(CHANNEL[replyChannel(c)] || replyChannel(c))} · drafted by Claude, nothing is sent</span>
+  const replyHtml = (c) => !c.reply_draft ? "" : `<div class="replydraft" data-rid="${h(c.id)}"><span class="lbl">Reply draft · ${h(CHANNEL[replyChannel(c)] || replyChannel(c))}</span>
       ${c.reply_note ? `<p class="rnote">${linkify(c.reply_note)}</p>` : ""}
       <textarea class="scrmsg rmsg" rows="${Math.min(18, Math.max(5, c.reply_draft.split("\n").reduce((n, l) => n + 1 + Math.floor(l.length / 85), 0)))}" aria-label="Reply to ${h(c.name)}">${h(c.reply_draft)}</textarea>
       <div class="pact"><button type="button" class="btn small" data-rcopy>Copy</button><button type="button" class="btn ghost small" data-rsave hidden>Save the edit</button>
@@ -1948,18 +2256,19 @@
   const sendsHere = (c) => { const rec = loginOf(roleOf(c.role_id).recruiter); return !rec || rec === loginOf(state.boot.who); };
   // The sender's first name, for the lines that tell everyone else whose message 1 it is
   const senderName = (c) => { const rec = loginOf(roleOf(c.role_id).recruiter); return rec ? firstName(rec) : ""; };
+  // (plain, 14 Dec 2026: no lines about what Claude writes or doesn't)
   const ownLine = (c, own) => { const fam = familyOf(roleOf(c.role_id)), rec = loginOf(roleOf(c.role_id).recruiter);
-    if (fam === "bc") return "No concern written yet. Claude writes one for every shortlisted candidate.";
+    if (fam === "bc") return "";
     // named as the record names whose call it is (23 Nov review: "once the call is Shortlist" sat beside Claude's own Shortlist, and Kostya
     // read "message 1 is yours" on Yana's cards): "yours" to the search's recruiter (or to anyone where it has none), her name to the others.
     // A Shortlist of Claude's alone waits for a call: on a search with no recruiter "your call" only to whoever calls there (D2), the
     // hiring manager's name to the others (23 Nov, third review: Yana and Yuliia read "once your call is Shortlist" with no call to make)
     const mine = !rec || rec === loginOf(state.boot.who), who = mine ? "" : firstName(rec), where = fam === "sd" ? " in LinkedIn" : "";
     const lead = !rec && !own && !callsHere(c) ? leadEmail(roleOf(c.role_id)) : "", leadName = lead ? firstName(lead) : "";
-    const line = own ? (mine ? `message 1 is yours. Send it${where}, then Mark as sent.` : `message 1 is ${who}'s. ${who} sends it${where}, then Mark as sent.`)
-      : !rec && !callsHere(c) ? (leadName ? `message 1 is ${leadName}'s, once ${leadName}'s call is Shortlist.` : "message 1 waits for the hiring manager's call.")
-      : mine ? "message 1 is yours, once your call is Shortlist." : `message 1 is ${who}'s, once ${who}'s call is Shortlist.`;
-    return fam === "sd" ? `Claude writes no message for sales designers: ${line}` : line[0].toUpperCase() + line.slice(1); };
+    const line = own ? (mine ? `Send message 1${where}, then Mark as sent.` : `Message 1: ${who}`)
+      : !rec && !callsHere(c) ? (leadName ? `Message 1: ${leadName}, after the Shortlist` : "Message 1 after the Shortlist")
+      : mine ? "Message 1 after your Shortlist" : `Message 1: ${who}, after the Shortlist`;
+    return line; };
   // "Message 1 · sent 23 Nov" where nothing else says it went: no message text to show folded, and no conversation stored (23 Nov, third
   // review: a sent card with a concern and no message read only "Concern to verify")
   const sentPill = (c) => c.screen_message || msgsOf(c).length ? "" : `<p class="muted small">Message 1 <span class="pill ok">sent${c.last_contact ? " " + h(fmt(c.last_contact)) : ""}</span></p>`;
@@ -1980,7 +2289,7 @@
     // nothing to write: whose message it is, or where it stands, on one line. Past message 1 with a conversation stored, the conversation
     // says what happened (a reply logged may have come first: "sent" would be a guess); with none, "Message 1 · sent" and its day.
     if (blank && (!own || !mine || sent || early || closed)) {
-      const told = sent && msgsOf(c).length, line = told ? "" : sent ? "Message 1" : closed ? "" : early ? `A message to them is stored, and the record is still ${statusOf(c)}.` : ownLine(c, own), shown = told ? "" : act;
+      const told = sent && msgsOf(c).length, line = told ? "" : sent ? "Message 1" : closed || early ? "" : ownLine(c, own), shown = told ? "" : act;
       return line || shown || reply ? `<div class="scrpanel noconcern scrline" ${attrs}>${line || shown ? `<p class="muted small">${h(line)}${line && shown ? " " : ""}${shown}</p>` : ""}${reply}</div>${extra}` : extra;
     }
     const application = urlsIn(c.cv).filter((u) => /linkedin\.com\/hiring\/applicants/.test(u)).map((u) => `<a class="btn ghost small" href="${h(u)}" target="_blank" rel="noopener">Application ↗</a>`).join("");
@@ -1992,7 +2301,7 @@
     // not the viewer's to send: the concern and the message as written, read-only and folded, and whose message 1 it is
     if (!mine) {
       const who = senderName(c), bc = claudeWrites(c);
-      const line = closed ? "" : early ? `A message to them is stored, and the record is still ${statusOf(c)}.` : bc ? `Message 1 is ${who}'s: ${who} sends it in LinkedIn, then Mark as sent.` : ownLine(c, own);
+      const line = closed || early ? "" : bc ? `Message 1: ${who}` : ownLine(c, own);
       return `<div class="scrpanel scrline${c.screen_concern ? "" : " noconcern"}" ${attrs}>
         ${c.screen_concern ? `<div class="kvline scrsentc"><span class="lbl">Concern to verify</span><span>${h(c.screen_concern)}</span></div>` : ""}
         ${c.screen_message ? `<details class="fold plain scrsent"><summary>${h(bc ? `Claude's message 1 · not sent yet` : `${who}'s draft of message 1 · not sent yet`)}</summary><p class="scrtext">${linkify(c.screen_message)}</p></details>` : ""}
@@ -2001,7 +2310,7 @@
     // blank: their own message 1, in a box that starts empty; Copy shows once it holds a text, and Mark as sent keeps the text on the record
     return `<div class="scrpanel${c.screen_concern ? "" : " noconcern"}" ${attrs}>
       ${c.screen_concern ? `<div class="scrcol"><span class="lbl">Concern to verify</span><p class="concern">${h(c.screen_concern)}</p></div>` : ""}
-      <div class="scrcol">${blank ? `<p class="muted small">${h(ownLine(c, true))}</p>` : ""}<span class="lbl">${blank ? "Your message 1" : "Message to send on LinkedIn"}</span><textarea class="scrmsg" rows="${Math.min(18, Math.max(5, (c.screen_message || "").split("\n").reduce((n, l) => n + 1 + Math.floor(l.length / 62), 0)))}"${blank ? ' placeholder="Optional: write it here, copy it into LinkedIn, and it stays on the record."' : ""} aria-label="${blank ? "Your message 1" : "Message"} to ${h(c.name)}">${h(c.screen_message)}</textarea>
+      <div class="scrcol">${blank ? `<p class="muted small">${h(ownLine(c, true))}</p>` : ""}<span class="lbl">${blank ? "Your message 1" : "Message to send on LinkedIn"}</span><textarea class="scrmsg" rows="${Math.min(18, Math.max(5, (c.screen_message || "").split("\n").reduce((n, l) => n + 1 + Math.floor(l.length / 62), 0)))}"${blank ? ' placeholder="Message 1"' : ""} aria-label="${blank ? "Your message 1" : "Message"} to ${h(c.name)}">${h(c.screen_message)}</textarea>
         <div class="pact"><button type="button" class="btn small" data-copy${blank ? " hidden" : ""}>Copy</button><button type="button" class="btn ghost small" data-savemsg hidden>Save the edit</button>
           ${act}
           ${rec ? "" : cvOpen(c, "btn ghost small")}
@@ -2029,7 +2338,7 @@
       <div role="group" aria-label="Who wrote it">${seg("logdir", [["in", "From them"], ["out", "To them"]], "")}</div>
       <div role="group" aria-label="Channel">${seg("logch", [["linkedin", "LinkedIn"], ["email", "Email"], ["other", "Other"]], c.email ? "email" : "linkedin")}</div>
       <label class="inline logday"><span class="lbl">Date</span><input type="date" name="day" value="${h(spDay(new Date()))}" max="${h(spDay(new Date()))}" required></label></div>
-      <textarea name="body" rows="4" maxlength="20000" required placeholder="The message, word for word" aria-label="The message"></textarea>
+      <textarea name="body" rows="4" maxlength="20000" required placeholder="Message" aria-label="The message"></textarea>
       <div class="formfoot"><span class="saved" data-logmark></span><button type="button" class="linkbtn small" data-logcancel>Cancel</button>${c.email ? `<button type="button" class="btn ghost small" data-mailgo hidden>Open in Gmail</button>` : ""}<button type="submit" class="btn small">Log it</button></div></form></div>`;
   function bindLog(root, c, after) {
     root.querySelectorAll(".logmsg").forEach((box) => {
@@ -2336,37 +2645,27 @@
     const d = new Date(y, mon, +m[1], 12);
     return d.getMonth() === mon ? localDay(d) : "";
   }
-  // What stands now, from the record's Next step (the robots keep it with what actually happened: a call moved, cancelled, held), under
-  // the call's name, with the due day. 14 Nov review: a booking whose day had passed still read as the next call.
-  // For someone yet to score (callsShown), a sentence of it that carries the AI card's result leaves the line, which says so (second 14 Nov
-  // review: Next steps stored before the robots' prompts changed put "AI card: weighted 2.47, partial" right above "folded until you score").
-  const AI_RESULT = /\bweighted\b|\bverdict\b|\bmust-pass\b|\bAI card\b\s*:?\s*\d/i;
-  const nowText = (c) => { const t = c.next_step || "";
-    if (!AI_RESULT.test(t) || callsShown(c)) return t;
-    const kept = t.split(/(?<=[.;!?])\s+/).filter((s) => !AI_RESULT.test(s)).join(" ").replace(/[\s;,:]+$/, "");
-    return `${kept ? kept.replace(/([^.!?])$/, "$1.") + " " : ""}The AI card's result is folded until you score.`; };
-  // A due day passed on a record in play reads "overdue" in the warn ink (14 Nov live QA: "due 5 Nov" on 14 Nov read like "due 16 Nov").
-  // A record not in play (closed, hired, an earlier round) has nothing pending: the line alone, no "Now" and no due day (14 Nov live QA:
-  // "LAST NOTE" over "NOW · DUE 5 NOV Warm decline sent"); the panel's eyebrow says what it is.
-  const callNowHtml = (c) => { if (!c.next_step) return ""; if (!inPlay(c)) return h(nowText(c)); const late = daysLate(c) > 0;
-    return `<span class="lbl${late ? " late" : ""}">Now${c.due ? ` · ${late ? "overdue, " : ""}due ${h(fmt(c.due))}` : ""}</span> ${h(nowText(c))}`; };
-  // The Next call panel: the newest sheet's name, what stands now, its meta line, and its four groups. "Latest call" once its results are
-  // filled; "Booked call · date passed" once its day is behind us without results. The panel itself doesn't fold, its groups do (second
-  // 14 Nov review: a click on the Now line, to select a time, folded the panel on every card, and the fold was remembered).
+  // The Next call panel: the newest sheet's name, its meta line, and its four groups. "Latest call" once its results are filled; "Booked
+  // call · date passed" once its day is behind us without results. The panel itself doesn't fold, its groups do (second 14 Nov review: a
+  // click on the Now line, to select a time, folded the panel on every card, and the fold was remembered).
+  // (14 Dec 2026: no "Now" line from the record's Next step here any more: the Decision panel's Current step says what stands, worked out
+  // from the data, and the robots' Next step texts stay off the first screen; callNowHtml, nowText and AI_RESULT went with it)
   function nextCallHtml(c, sheet) {
     const groups = sheetGroupsHtml(c, sheet, 0), day = sheetDay(sheet.title);
     // (Kostya, 14 Dec 2026: "next call > current step")
     const eyebrow = sheet.filled ? "Latest step" : day && day < today() ? "Current step · date passed" : "Current step";
     return `<section class="callp" id="sec-next" aria-labelledby="callt"><div class="callhd"><span class="eyebrow${sheet.filled || eyebrow === "Current step" ? "" : " late"}">${eyebrow}</span>
       <h3 class="callt" id="callt">${h(mdPlain(stepName(c, sheet.title)))}</h3></div>
-      <div class="callb"><p class="callnow" id="callnow"${c.next_step ? "" : " hidden"} title="${h(nowText(c))}">${callNowHtml(c)}</p>${metaHtml(sheet.meta)}${groups ? `<div class="subps">${groups}</div>` : ""}</div></section>`;
+      <div class="callb">${metaHtml(sheet.meta)}${groups ? `<div class="subps">${groups}</div>` : ""}</div></section>`;
   }
-  // After the viewer saves a card of their own, the call sheets' results unfold in place (callsShown), the panel's open parts kept
+  // After the viewer saves a card of their own, the call sheets' results unfold in place (callsShown), the panel's open parts kept; and the
+  // Current step follows ("Scores owed" goes once the card is saved: 14 Dec 2026)
   function refreshCalls(c) {
     if (!isOpen(c.id)) return;
     const sheets = parseSheets(c.interview_sheet), nx = $("#sec-next"), eb = $("#sec-earlier .rsec-b");
     if (nx && sheets.length) nx.outerHTML = nextCallHtml(c, sheets[0]);
     if (eb && sheets.length > 1) { eb.innerHTML = earlierHtml(c, sheets.slice(1)); setSum("earlier", earlierSummary(c, sheets.slice(1))); }
+    setNow(c);
   }
   // Earlier calls: one fold per earlier sheet, its name and outcome on the fold (folded for someone yet to score), the same four groups inside
   const earlierHtml = (c, sheets) => `<div class="subps">${sheets.map((x, k) => { const si = k + 1, key = `${c.id}|${si}|sheet`, open = !!state.subOpen[key];
@@ -2394,8 +2693,10 @@
         // The nudge on the second working day and the close on day 7, as templates.md and the corner-sourcing skill say (23 Nov audit: "nudge
         // after 5 working days", and the old Due stayed, so a candidate messaged today read late). Mark as messaged counts from the day the
         // stored message went.
+        // (14 Dec 2026: WORKER_STEP reads this Next step as a fixed text, never a person's note; the Worker's WAITING glob matches it)
         const at = stageIdx(p.dataset.stage || ""), early = at >= 0 && at < stageIdx("messaged"), day = p.dataset.day || today(), nudge = addWorkDays(day, 2);
-        const patch = early ? { stage: "messaged", stage_was: p.dataset.stage, last_contact: p.dataset.contact || day, next_step: `Wait for the reply; nudge on ${dayName(nudge)}, close on day 7`, due: nudge }
+        // (the Worker's own words for the wait, 14 Dec 2026; the nudge day is the Due)
+        const patch = early ? { stage: "messaged", stage_was: p.dataset.stage, last_contact: p.dataset.contact || day, next_step: `Messaged ${dayName(day)} · waiting for reply`, due: nudge }
           : { last_contact: today() };
         if (ta && ta.value !== orig) patch.screen_message = ta.value;
         try { await api("candidates/" + id, "PATCH", patch); } catch (e) { if (e.status !== 409) { sent.disabled = false; return; } }
@@ -2513,12 +2814,16 @@
     const ref = rub.refRule(cur), recRows = rub.recorded.filter((r) => tested(r) || here.some((k) => (itemOf(k, r.id).note || "").trim()));
     const weightNote = (r) => ref ? "" : `${r.weight}%${r.min_score ? ` · at least ${r.min_score}` : ""}`;
     let gaps = 0;
-    const head = `<tr><th>Criterion</th>${here.map((k) => `<th>${h(scorerName(k.scorer))}<small>${k.kind === "ai" ? "draft from the transcript" : k.entered_by ? "entered for them" : k.started_from === "draft" ? "started from the draft" : "scored blind"}${k.hindsight ? " · after the outcome" : ""}</small></th>`).join("")}</tr>`;
+    // plain (14 Dec 2026, Kostya on the card's texts): the scorer's name alone (the AI card is "AI"), the criterion's short name with its
+    // weight, no notes about where a row is tested, how a card was made, or the rule
+    const who = (k) => k.scorer === "ai" ? "AI" : scorerName(k.scorer);
+    const head = `<tr><th>Criterion</th>${here.map((k) => `<th>${h(who(k))}</th>`).join("")}</tr>`;
+    void untested;
     const body = rowsFor.map((r) => {
       const vals = here.map((k) => itemOf(k, r.id).score).filter((v) => v != null);
       const gap = vals.length > 1 ? Math.max(...vals) - Math.min(...vals) : 0;
       if (gap > 1) gaps++;
-      return `<tr class="${gap > 1 ? "gap" : ""}"><td><span class="clabel">${h(r.label)}</span><small>${[weightNote(r), tested(r) ? "" : "not usually tested here"].filter(Boolean).join(" · ")}</small>${gap > 1 ? pill("gap " + gap, "warn") : ""}</td>
+      return `<tr class="${gap > 1 ? "gap" : ""}"><td><span class="clabel" title="${h(r.label)}">${h(critName(r))}</span>${weightNote(r) ? `<small>${h(String(r.weight))}%</small>` : ""}${gap > 1 ? pill("gap " + gap, "warn") : ""}</td>
         ${here.map((k) => { const it = itemOf(k, r.id); return `<td>${it.score != null ? `<b class="sc">${it.score}</b>` : '<span class="muted">–</span>'}${it.note ? `<span class="scnote">${h(it.note)}</span>` : ""}${quotesHtml(it.quotes)}</td>`; }).join("")}</tr>`;
     }).join("");
     const mustRow = rub.must && (rub.must.stages.split(",").includes(cur) || here.some((k) => k.must_pass)) ? (() => {
@@ -2527,38 +2832,34 @@
       if (split) gaps++;
       return `<tr class="mustrow ${split ? "gap" : ""}"><td><span class="clabel">Must-pass: ${h(rub.must.label)}</span>${split ? pill("scorers disagree", "warn") : ""}</td>${here.map((k) => `<td>${mustPill(k.must_pass)}${k.must_pass_note ? `<span class="scnote">${h(k.must_pass_note)}</span>` : ""}</td>`).join("")}</tr>`;
     })() : "";
-    const recBody = recRows.map((r) => `<tr class="recrow"><td><span class="clabel">${h(r.label)}</span><small>recorded, not scored</small></td>${here.map((k) => { const it = itemOf(k, r.id);
+    const recBody = recRows.map((r) => `<tr class="recrow"><td><span class="clabel" title="${h(r.label)}">${h(critName(r))}</span></td>${here.map((k) => { const it = itemOf(k, r.id);
       return `<td>${(it.note || "").trim() ? `<span class="scnote">${h(it.note)}</span>` : '<span class="muted">–</span>'}${quotesHtml(it.quotes)}</td>`; }).join("")}</tr>`).join("");
     // a criterion taken out of rubrics.json (or renamed to a new id) stays readable on the cards that scored it, under its id; before, its
     // score counted in the card's stored grade but sat on no row
     const inRubric = new Set(rub.scored.concat(rub.recorded).map((r) => r.id));
     const gone = [...new Set(here.flatMap((k) => (k.items || []).filter((i) => !inRubric.has(i.criterion_id) && (i.score != null || (i.note || "").trim())).map((i) => i.criterion_id)))];
-    const goneBody = gone.map((id) => `<tr class="recrow"><td><span class="clabel">${h(id)}</span><small>no longer in this scorecard</small></td>${here.map((k) => { const it = itemOf(k, id);
+    const goneBody = gone.map((id) => `<tr class="recrow"><td><span class="clabel">${h(id)}</span></td>${here.map((k) => { const it = itemOf(k, id);
       return `<td>${it.score != null ? `<b class="sc">${it.score}</b>` : '<span class="muted">–</span>'}${it.note ? `<span class="scnote">${h(it.note)}</span>` : ""}${quotesHtml(it.quotes)}</td>`; }).join("")}</tr>`).join("");
     // a reference-only stage: the average of that stage's rows each card scored (the Worker's grade), and no decision row
-    const foot = ref ? `<tr class="totrow"><td><span class="clabel">Average so far</span><small>over this stage's rows each card scored</small></td>${here.map((k) => `<td><b class="sc">${k.weighted != null ? Number(k.weighted).toFixed(2) : "–"}</b></td>`).join("")}</tr>`
-      : `<tr class="totrow"><td><span class="clabel">Weighted so far</span><small>over the criteria each card scored</small></td>${here.map((k) => `<td><b class="sc">${k.weighted != null ? Number(k.weighted).toFixed(2) : "–"}</b><small>${k.scored} of ${rub.scored.length}</small></td>`).join("")}</tr>
-      <tr class="totrow"><td><span class="clabel">Decision rule</span></td>${here.map((k) => `<td>${decisionPill(k.decision)}</td>`).join("")}</tr>`;
+    const foot = ref ? `<tr class="totrow"><td><span class="clabel">Average</span></td>${here.map((k) => `<td><b class="sc">${k.weighted != null ? Number(k.weighted).toFixed(2) : "–"}</b></td>`).join("")}</tr>`
+      : `<tr class="totrow"><td><span class="clabel">Weighted</span></td>${here.map((k) => `<td><b class="sc">${k.weighted != null ? Number(k.weighted).toFixed(2) : "–"}</b></td>`).join("")}</tr>
+      <tr class="totrow"><td><span class="clabel">Result</span></td>${here.map((k) => `<td>${decisionPill(k.decision)}</td>`).join("")}</tr>`;
     const tableHtml = here.length ? `<div class="tablewrap sctable"><table><thead>${head}</thead><tbody>${body}${recBody}${goneBody}${mustRow}${foot}</tbody></table></div>
-      ${untested.length ? `<p class="muted small">Tested at other stages: ${untested.map((r) => h(r.label)).join(", ")}.</p>` : ""}
-      ${here.map((k) => k.summary ? `<p class="small scsum"><b>${h(scorerName(k.scorer))}:</b> ${h(k.summary)}</p>` : "").join("")}
-      ${here.filter((k) => k.source).map((k) => `<p class="muted small">${h(scorerName(k.scorer))} · ${k.entered_by ? "entered by Claude from " : "from "}${h(k.source)}</p>`).join("")}` : "";
+      ${here.map((k) => k.summary ? `<p class="small scsum"><b>${h(who(k))}:</b> ${h(k.summary)}</p>` : "").join("")}` : "";
     let actions = "";
     if (!edit) actions = mine ? `<button type="button" class="btn ghost small" data-scstart="edit">Edit my card</button>`
       : `${ai ? `<button type="button" class="btn small" data-scstart="draft">Confirm or edit the AI draft</button>` : ""}<button type="button" class="btn ${ai ? "ghost " : ""}small" data-scstart="blank">Score ${ai ? "blind" : "this stage"}</button>`;
     const known = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id));
     const hideForBlind = !mine && here.length && !known && (!edit || edit.mode === "blank");
-    const shown = edit && edit.mode === "blank" ? `<p class="muted small">The other cards stay hidden until you save yours, so they don't steer your scores.</p>`
-      : hideForBlind ? `<details class="fold plain"><summary>Show the ${here.length} card${here.length > 1 ? "s" : ""} for this stage${gaps ? ` · ${gaps} gap${gaps > 1 ? "s" : ""} over one point` : ""}</summary>${tableHtml}</details>
-        <p class="muted small">You haven't scored this stage yet. Score blind first if you want your card to count as an independent check.</p>` : tableHtml;
-    return `<div class="secin" id="scoreblock" data-cur="${h(cur)}"><div class="readhead"><div><h3>${h(curLabel)}${gaps && !hideForBlind ? ` <span class="muted">· ${gaps} gap${gaps > 1 ? "s" : ""} over one point</span>` : ""}</h3></div><span class="cmeta">${h(rub.rule.version || "")}</span></div>
+    const shown = edit && edit.mode === "blank" ? `<p class="muted small">Hidden until you save yours.</p>`
+      : hideForBlind ? `<details class="fold plain"><summary>Hidden until you score · show ${here.length} card${here.length > 1 ? "s" : ""}</summary>${tableHtml}</details>` : tableHtml;
+    void known;
+    return `<div class="secin" id="scoreblock" data-cur="${h(cur)}"><div class="readhead"><div><h3>${h(curLabel)}${gaps && !hideForBlind ? ` <span class="muted">· ${gaps} gap${gaps > 1 ? "s" : ""} over one point</span>` : ""}</h3></div></div>
       ${tabs}
       ${here.length ? "" : `<p class="muted">No card for this stage yet.</p>`}
       ${shown}
-      ${known ? `<p class="muted small">This candidate's outcome is already known, so cards saved here can't be blind. They show the rubric at work but don't count in Calibration.</p>` : ""}
       ${actions ? `<div class="pact">${actions}</div>` : ""}
-      ${edit ? cardEditor(c, rub, cur, edit, ai, mine) : ""}
-      ${ref ? "" : `<p class="muted small">${h(rub.rule.decision)} The AI recruiter's card is advice; the people who interview decide.</p>`}</div>`;
+      ${edit ? cardEditor(c, rub, cur, edit, ai, mine) : ""}</div>`;
     // (a reference-only stage's rule text stays in the scorecard document, not on the card: Kostya, 14 Dec 2026, "Reference rule · not an
     // automatic decision - why is it even here?")
   }
@@ -3101,11 +3402,15 @@
     if ($("#recbody #scform[data-dirty]")) openSec("cards");
     else if ($('#recbody .scrmsg[data-dirty="1"], #recbody .rmsg[data-dirty="1"]') || [...document.querySelectorAll("#recbody .logform:not([hidden]) textarea")].some((t) => t.value.trim())) openSec("msgs");
     else if ($("#recbody form[data-wsup][data-dirty]")) openSec("ws");
-    const f = $("#cform"), nf = f && f.querySelector("details.notesfold"), what = f && f._what ? f._what() : [];
+    // (14 Dec 2026: the steps' plain names; a Due or Follow-up note opens its fold, a stage the Stage picker)
+    const f = $("#cform"), nf = f && f.querySelector("details.notesfold:not([data-fold])"), what = f && f._what ? f._what() : [];
     if (nf && !nf.open && what.includes("Notes")) nf.open = true;
-    Object.entries(DSTEPS).forEach(([step, label]) => { const li = $("#dstep-" + step); if (li && what.includes(label)) li.hidden = false; });
+    const uf = f && f.querySelector('details.notesfold[data-fold="step"]'); if (uf && !uf.open && (what.includes("Due") || what.includes("Follow-up note"))) uf.open = true;
+    const ds = $("#dstage"); if (ds && what.includes("Stage")) ds.hidden = false;
     const cid = $("#recdlg").dataset.cid, c = cid && state.candidates && state.candidates.find((x) => x.id === cid);
-    if (c && what.includes("1 · Screening")) { state.dOpen[`${c.id}|screening`] = true; stepGate(c); }
+    if (c) { Object.entries(DSTEPS).forEach(([step, label]) => { if (what.includes(label)) state.dOpen[`${c.id}|${step}`] = true; });
+      if (what.includes("Screening")) state.dOpen[`${c.id}|screening`] = true;
+      stepGate(c); }
   }
   // Close and Escape on a record opened from the list go back through its history entry, so they end where Back does (follow keeps the
   // list as it is); a record opened from a link leaves the address at the list
@@ -3130,7 +3435,7 @@
     const r = tr.getBoundingClientRect(), th = $("#view .tablewrap.cands thead"), top = th && getComputedStyle(th.querySelector("th")).position === "sticky" ? th.getBoundingClientRect().bottom : 52;
     if (r.top < top || r.bottom > window.innerHeight) tr.scrollIntoView({ block: "center" });
   });
-  window.addEventListener("beforeunload", (e) => { if (unsavedParts().length || Object.keys(state.onbCall).some(onbCallDirty)) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", (e) => { if (unsavedAnywhere()) { e.preventDefault(); e.returnValue = ""; } });
   $("#recclose").addEventListener("click", () => closeRecord());
   $("#recdlg").addEventListener("click", (e) => { if (e.target === $("#recdlg")) closeRecord(); });
 
@@ -4092,7 +4397,7 @@
   // every login can set a step's links and this page opens them in Studio's own tab (review, 14 Dec: a javascript: target would run here)
   const stepHref = (raw) => { const t = String(raw || "").trim();
     return /^doc:[\w-]+$/.test(t) ? resDoc(t.slice(4)) : /^art:[\w-]+$/.test(t) ? "https://claude.ai/artifact/" + t.slice(4)
-      : /^#[a-z][a-z0-9/_-]*$/i.test(t) ? t : /^https?:\/\/[^\s/]/i.test(t) ? t : ""; };
+      : /^#[a-z][a-z0-9/_-]*$/i.test(t) ? (ARCHIVED_VIEWS.includes(t.slice(1).split("/")[0]) ? "" : t) : /^https?:\/\/[^\s/]/i.test(t) ? t : ""; };  // (not a tab that is archived)
   const resHome = (cols) => head("Resources") + `<div class="resgrid">${cols.map((c) => {
     const play = isPlay(c), cases = !play && Array.isArray(c.items), n = play ? playSteps().length : cases ? c.items.length : 0;
     const href = play ? (n ? resLink(c.id) : "") : cases ? resLink(c.id) : c.doc ? resDoc(c.doc) : "";
@@ -4113,22 +4418,26 @@
     `<section class="card"><h3>Calls</h3><div class="tablewrap resrows"><table class="restable calls"><thead><tr><th>Call</th><th>Date</th><th>Recording</th><th>Transcript</th></tr></thead><tbody>${
     (i.calls || []).map((x) => `<tr><td>${h(x.name)}</td><td>${h(x.date)}</td><td>${/^https:\/\//.test(x.watch || "") ? `<a href="${h(x.watch)}">Watch</a>` : '<span class="muted">None</span>'}` +
       `${x.note ? `<span class="muted"> · ${h(x.note)}</span>` : ""}</td><td>${x.transcript ? `<a href="${h(resDoc(x.transcript))}">Read</a>` : ""}</td></tr>`).join("")}</tbody></table></div></section></div>`;
-  // the playbook's rows: each step and when it comes, nothing more (the step's text is one screen further in)
-  const resPlaybook = (c) => `<p class="crumbs"><a href="${h(resLink())}">Resources</a></p>` + head(c.title, c.line ? h(c.line) : "") +
-    `<div class="tablewrap resrows"><table class="restable"><thead><tr><th>Step</th><th>When</th></tr></thead><tbody>${
-    playSteps().map((s) => { const to = resLink(c.id, s.id);
-      return `<tr class="clickable" data-href="${h(to)}"><td><a class="name" href="${h(to)}">${h(s.title)}</a></td><td>${h(s.phase_title)}</td></tr>`; }).join("")}</tbody></table></div>` +
-    (c.note ? `<p class="muted resnote">${h(c.note)}</p>` : "");
+  // the playbook's rows: each step under its phase, nothing more (the step's text is one screen further in). 42 steps since the merge of
+  // 14 Dec 2026 (the old checklist's 35 role steps with the sourcing skill's), so the phase is a heading row, not a column.
+  const resPlaybook = (c) => { let last = "";
+    return `<p class="crumbs"><a href="${h(resLink())}">Resources</a></p>` + head(c.title, c.line ? h(c.line) : "") +
+      `<div class="tablewrap resrows"><table class="restable play"><tbody>${playSteps().map((s) => { const to = resLink(c.id, s.id), ph = s.phase_title !== last ? `<tr class="resphase"><th>${h(s.phase_title)}</th></tr>` : "";
+        last = s.phase_title; return `${ph}<tr class="clickable" data-href="${h(to)}"><td><a class="name" href="${h(to)}">${h(s.title)}</a></td></tr>`; }).join("")}</tbody></table></div>` +
+      (c.note ? `<p class="muted resnote">${h(c.note)}</p>` : ""); };
   // one step: what it means, then each open search's documents and note for it (only where a search has any)
   const resStep = (c, s) => {
+    const ticks = (state.boot && state.boot.ticks) || [];
     const per = ((state.boot && state.boot.role_steps) || []).filter((rs) => rs.step_id === s.id && openRoles().some((r) => r.id === rs.role_id)).map((rs) => {
       let links = []; try { links = JSON.parse(rs.links || "[]"); } catch (e) { links = []; }
-      return { role: roleOf(rs.role_id), links: (Array.isArray(links) ? links : []).filter((l) => l && l.label && stepHref(l.target)), note: (rs.note || "").trim() };
-    }).filter((x) => x.role && (x.links.length || x.note));
+      // the old checklist's tick for this search, read only: the day it was done (14 Dec 2026, the merge brought the role steps back)
+      const t = ticks.find((x) => x.role_id === rs.role_id && x.step_id === s.id && x.done);
+      return { role: roleOf(rs.role_id), links: (Array.isArray(links) ? links : []).filter((l) => l && l.label && stepHref(l.target)), note: (rs.note || "").trim(), done: t ? t.at : "" };
+    }).filter((x) => x.role && (x.links.length || x.note || x.done));
     return `<p class="crumbs"><a href="${h(resLink())}">Resources</a><span class="muted"> / </span><a href="${h(resLink(c.id))}">${h(c.title)}</a></p>` +
       head(s.title, h(s.phase_title || "")) + `<div class="rescase"><section class="card"><h3>What it means</h3><p>${h(s.what)}</p></section>` +
-      (per.length ? `<section class="card"><h3>Per search</h3><div class="tablewrap resrows"><table class="restable calls"><thead><tr><th>Search</th><th>Documents</th><th>Note</th></tr></thead><tbody>${
-        per.map((x) => `<tr><td>${h(x.role.name || x.role.short || x.role.id)}</td><td>${x.links.length ? `<div class="chips">${x.links.map((l) => `<a class="chip link" href="${h(stepHref(l.target))}">${h(l.label)}</a>`).join("")}</div>` : ""}</td>` +
+      (per.length ? `<section class="card"><h3>Per search</h3><div class="tablewrap resrows"><table class="restable calls"><thead><tr><th>Search</th><th>Done</th><th>Documents</th><th>Note</th></tr></thead><tbody>${
+        per.map((x) => `<tr><td>${h(x.role.name || x.role.short || x.role.id)}</td><td class="nowrap">${x.done ? h(fmt(x.done)) : '<span class="muted">–</span>'}</td><td>${x.links.length ? `<div class="chips">${x.links.map((l) => `<a class="chip link" href="${h(stepHref(l.target))}">${h(l.label)}</a>`).join("")}</div>` : ""}</td>` +
           `<td>${x.note ? h(x.note) : ""}</td></tr>`).join("")}</tbody></table></div></section>` : "") + `</div>`;
   };
   async function renderResources(view) {

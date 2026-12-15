@@ -414,6 +414,14 @@ dialog.record .dtools{display:flex;gap:12px;align-items:center;flex:none}
 .recside .decision .form{grid-template-columns:minmax(0,1fr)}
 .recside .decision .form.inner{grid-template-columns:minmax(0,1fr)}
 .decision>.eyebrow{margin-bottom:-4px}
+/* The Current step (14 Dec 2026, the ATS way): its eyebrow with Change stage at the right, the line worked out from the data (a fact that
+   lives in a tab is a link to it), Reject's reason over its exits. Layout only: the type, the inks and the buttons are the existing ones.
+   (.decision .dclaude went: Claude's call is a row of its own under Screening now.) */
+.decision .curhd{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:-6px}
+.decision .curstep{display:flex;flex-direction:column;gap:2px}
+.decision .curstep .callt{font-size:16px}
+.decision .curstep .callt>.linkbtn{font:inherit;text-align:left}
+.decision .dreject{display:flex;flex-direction:column;gap:6px}
 @media (max-width:900px){
   .reclayout{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"next" "side" "rest"}
   .recside{margin-bottom:12px}
@@ -1038,7 +1046,6 @@ button.dlater:hover .lbl{color:var(--ink)}
 .decision .drow.ro>.dedit-btn{grid-column:3;grid-row:1}
 .decision .drow.ro>.dreason{grid-column:1/-1;grid-row:2;font-size:13.5px;line-height:1.45}
 .decision .drow.ro>.dreason .cmeta{white-space:nowrap}
-.decision .dclaude{text-transform:none;letter-spacing:.02em}
 .decision .dadd{align-self:flex-start}
 .decision .dact .linkbtn{font-size:13px}
 .saved.warn{color:var(--warn)}
@@ -1174,3 +1181,5 @@ table.weekly th{white-space:normal;min-width:64px;vertical-align:bottom}
 .ovscores{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
 .ovscores .ovst{font-weight:600;color:var(--ink);margin-right:6px}
 .ovprep p{margin:0 0 8px;font-size:14px;line-height:1.5}
+/* the playbook's phase headings between its rows (42 steps since the merge, 14 Dec 2026) */
+.restable.play tr.resphase th{padding-top:16px;text-align:left}
