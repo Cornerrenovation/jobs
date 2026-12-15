@@ -1341,8 +1341,11 @@
   // { what, meta, late (days overdue, shown in the warn ink), link (the tab the fact lives in), acts: the buttons, the forward one first }
   function currentStep(c) {
     const st = c.stage || "applied", role = roleOf(c.role_id), me = state.boot.who, fam = familyOf(role), t0 = today();
-    const owner = loginOf(role.recruiter) || leadEmail(role), ownerName = owner ? firstName(owner) : "";
-    const deciders = [...new Set([leadEmail(role), state.boot.final_call].filter(Boolean))];
+    // (never the reader's own name: Kostya, 14 Dec 2026, "why using the name when it shows to a reader who makes a call???"; "Needs a
+    // screening call" for the one who makes it, "Needs Yana's screening call" for everyone else)
+    const isMe = (x) => !!x && (x === me || loginOf(x) === loginOf(me));
+    const owner = loginOf(role.recruiter) || leadEmail(role), ownerName = owner && !isMe(owner) ? firstName(owner) : "";
+    const deciders = [...new Set([leadEmail(role), state.boot.final_call].filter(Boolean))], othersDeciding = deciders.filter((d) => !isMe(d));
     const sheets = parseSheets(c.interview_sheet), sh = sheets[0] || null, shDay = sh ? sheetDay(sh.title) : "";
     const sheetName = sh ? mdPlain(stepName(c, sh.title)) : "", stepWord = sheetName.split(/ · |, /)[0];
     const msgs = msgsOf(c).slice().sort((a, b) => (a.at || "").localeCompare(b.at || ""));
@@ -1365,7 +1368,7 @@
     if (isClosedStage(c)) return R(statusOf(c) + on(stageDay), L && L.by ? `${STEPN[L.step]} · ${firstName(L.by)}: ${L.call}` : "");
     if (st === "hired") return R("Hired" + (dayOf(c.hired_at) ? on(dayOf(c.hired_at)) : c.hired_at ? " " + fmt(c.hired_at) : ""));
     // R4 a blind batch the viewer calls on, before the viewer's own call (the screening rows below take it)
-    if (c.calib_batch && callsHere(c) && blindNow(c)) return R(`Needs ${firstName(me)}'s screening call`);
+    if (c.calib_batch && callsHere(c) && blindNow(c)) return R("Needs a screening call");
     // R5 a decline owed while the stage is open: the record's call is Decline after a message went, or the latest interview or
     // second-interview decision is No. A message to them from an hour before the No on is taken for the decline.
     let owed = null;
@@ -1405,12 +1408,12 @@
       const made = decOf(c, dstep).filter((d) => d.call && (!since || dayAt(d.at) >= since)), g = made[made.length - 1];
       const go = may ? [move(nx, booked ? {} : { step: dstep }), reject()] : [reject("withdrew")];
       if (!g) return R("Needs a decision", join(((sheetHere && stepWord) || statusOf(c)) + (since ? ", " + dayName(since) : ""),
-        dstep === "interview" ? ownerName : deciders.map(firstName).join(" and ")), go, { late: true });
+        dstep === "interview" ? ownerName : othersDeciding.map(firstName).join(" and ")), go, { late: true });
       return R(`${g.call} · ${firstName(g.by)}, ${dayName(dayAt(g.at))}`, ownerName, go);
     }
     // R9 the test assignment: received (who scores it), else sent
     if (st === "work sample") {
-      if (received) return R("Test received" + (wm && wm.received_at ? on(dayAt(wm.received_at)) : ""), join(firstName(leadEmail(role) || owner), dueBit("due")),
+      if (received) return R("Test received" + (wm && wm.received_at ? on(dayAt(wm.received_at)) : ""), join(isMe(leadEmail(role) || owner) ? "" : firstName(leadEmail(role) || owner), dueBit("due")),
         [{ act: "score", stage: wsStage(c), label: "Score it" }, reject()], { late: true, link: "ws" });
       return R("Test sent" + on(stageDay), join(ownerName, dueBit("due")), [reject()], { late: true });
     }
