@@ -1264,7 +1264,7 @@
     const label = ((rub && rub.stages.find(([x]) => x === latest.stage)) || [latest.stage, latest.stage])[1];
     // like the cards themselves, the score stays out of sight for someone who hasn't scored that stage, so they can score blind
     const shown = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id)) || cards.some((k) => k.stage === latest.stage && k.scorer === state.boot.who);
-    return `${cards.length} card${cards.length > 1 ? "s" : ""} · ${label}${shown ? `: ${latest.weighted != null ? Number(latest.weighted).toFixed(2) : "–"}${latest.decision ? " · " + latest.decision : ""}` : ", hidden until you score"}`;
+    return `${cards.length} card${cards.length > 1 ? "s" : ""} · ${label}${shown ? `: ${latest.weighted != null ? Number(latest.weighted).toFixed(2) : "–"}${latest.decision ? " · " + latest.decision : ""}` : `, hidden until ${firstName(state.boot.who)} scores`}`;  // (names the viewer, never "you": 14 Dec)
   }
   function wsSummary(c) {
     const w = wsOf(c);
@@ -2851,8 +2851,10 @@
       : `${ai ? `<button type="button" class="btn small" data-scstart="draft">Confirm or edit the AI draft</button>` : ""}<button type="button" class="btn ${ai ? "ghost " : ""}small" data-scstart="blank">Score ${ai ? "blind" : "this stage"}</button>`;
     const known = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id));
     const hideForBlind = !mine && here.length && !known && (!edit || edit.mode === "blank");
-    const shown = edit && edit.mode === "blank" ? `<p class="muted small">Hidden until you save yours.</p>`
-      : hideForBlind ? `<details class="fold plain"><summary>Hidden until you score · show ${here.length} card${here.length > 1 ? "s" : ""}</summary>${tableHtml}</details>` : tableHtml;
+    // (the viewer by name, never "you": 14 Dec)
+    const meName = firstName(state.boot.who);
+    const shown = edit && edit.mode === "blank" ? `<p class="muted small">Hidden until ${h(meName)}'s card is saved.</p>`
+      : hideForBlind ? `<details class="fold plain"><summary>Hidden until ${h(meName)} scores · show ${here.length} card${here.length > 1 ? "s" : ""}</summary>${tableHtml}</details>` : tableHtml;
     void known;
     return `<div class="secin" id="scoreblock" data-cur="${h(cur)}"><div class="readhead"><div><h3>${h(curLabel)}${gaps && !hideForBlind ? ` <span class="muted">· ${gaps} gap${gaps > 1 ? "s" : ""} over one point</span>` : ""}</h3></div></div>
       ${tabs}
@@ -2887,7 +2889,7 @@
     // on a reference-only stage the must-pass shows only where that stage tests it or the card holds one (the sales designer intro would
     // otherwise offer the role-play's "Next meeting booked" right under Next-step control); every other stage as before
     const mustHere = !!rub.must && (!ref || (rub.must.stages || "").split(",").includes(stage) || !!m);
-    return `<form id="scform" class="scform"><span class="lbl">${edit.mode === "edit" ? "Your card" : edit.mode === "draft" ? "Your card, starting from the AI draft" : "Your card, scored blind"} · ${h(scorerName(state.boot.who))}</span>
+    return `<form id="scform" class="scform"><span class="lbl">${h(scorerName(state.boot.who))}'s card${edit.mode === "draft" ? ", from the AI draft" : edit.mode === "blank" ? ", scored blind" : ""}</span>
       ${main.map(row).join("")}
       ${recs.length ? `<span class="lbl">Recorded, not scored</span>${recs.map(recRow).join("")}` : ""}
       ${rest.length ? `<details class="fold plain"><summary>Criteria usually tested at other stages (${rest.length})</summary>${rest.map(row).join("")}</details>` : ""}
