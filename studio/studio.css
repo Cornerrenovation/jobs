@@ -1155,6 +1155,8 @@ table.weekly th{white-space:normal;min-width:64px;vertical-align:bottom}
 .reclayout:not(.solo){grid-template-rows:auto auto 1fr;grid-template-areas:"tabs side" "next side" "rest side"}
 .rectabs{grid-area:tabs;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:12px}
 .rectabs .reclater{padding:0}
+/* six parts on one row at ~950px (16 Dec 2026: the Doors case part made a PM card's row wrap "Messages" to a second line, 17px short) */
+.rectabs .seg button{padding:7px 8px}
 .reclayout[data-tab]:not([data-tab="overview"])>.recnext{display:none}
 .reclayout[data-tab="overview"]>.recrest{display:none}
 .reclayout[data-tab]>.recrest>details.rsec:not(.on){display:none}
