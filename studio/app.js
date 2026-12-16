@@ -60,7 +60,7 @@
   const firstName = (by) => whoName(by).split(" ")[0];
   const state = { view: "week", boot: null, roleFilter: "all", role: null, filter: "all", candidates: null, results: null, outreach: null, templates: null, search: "", open: {},
     showClosed: false, justCreated: null, cards: null, cardStage: {}, cardEdit: null, srcFilter: "all", callFilter: "all", agentFilter: "all", confFilter: "all", personFilters: {}, screens: null,
-    sort: { key: "", dir: 1 }, screenFilter: "tosend", calGroup: "", cvFilter: "all", stageFilter: "all", statusFilter: "all", dueFilter: "all", resBy: {}, wsBy: {}, decBy: {}, reasonBy: {},
+    sort: { key: "", dir: 1 }, screenFilter: "tosend", calGroup: "", cvFilter: "all", stageFilter: "all", statusFilter: "all", dueFilter: "all", replyFilter: "all", resBy: {}, wsBy: {}, decBy: {}, reasonBy: {},
     // Candidates on a laptop (23 Nov): More filters open; the list's order as drawn, and as it was when a record was opened from it (‹ ›, J
     // and K); the record last opened (its row is marked); a record opened from the list, which is a history entry of its own
     moreOpen: false, listIds: [], recOrder: null, lastOpen: "", pushedRec: "",
@@ -285,6 +285,9 @@
     // Lists load light candidate rows and per-candidate criteria counts; a record fetches its full row and its own criteria when it
     // opens (27 Oct: the full tables, about 3 MB and 6 MB, went over the Worker's CPU limit and Cloudflare answered with an error page).
     const load = { candidates: "candidates?lite=1", summary: "criteria/results?summary=1", cards: "scorecards", outreach: "outreach", templates: "templates",
+      // each record's newest message of theirs and of ours (Yana, 15 Dec: "once a candidate passes the first interview stage, I can no longer
+      // track their replies in Studio"), for the list's Replies filter and its "Awaiting our reply" view; an older Worker: none
+      msgsum: () => api("messages?summary=1", "GET", null, []).then((rows) => Object.fromEntries(rows.map((r) => [r.candidate_id, r]))),
       // the decisions after screening, by candidate (an older Worker has no such route: none). Read now, they replace what records opened
       // earlier read, except the open record's own.
       decisions: () => api("decisions", "GET", null, []).then((rows) => {
@@ -306,7 +309,7 @@
       (await Promise.all(missing.map((k) => typeof load[k] === "function" ? load[k]() : api(load[k])))).forEach((v, i) => { state[missing[i]] = v; });
     }
   }
-  const forget = () => { aheadGen++; fmtMemo = new Map(); state.boot = null; state.candidates = null; state.summary = null; state.resBy = {}; state.cards = null; state.outreach = null; state.templates = null; state.msgs = null; state.onb = null; state.onbKept = {}; state.decisions = null; state.screens = null; state.ntc = null; };
+  const forget = () => { aheadGen++; fmtMemo = new Map(); state.boot = null; state.candidates = null; state.summary = null; state.resBy = {}; state.cards = null; state.outreach = null; state.templates = null; state.msgs = null; state.onb = null; state.onbKept = {}; state.decisions = null; state.screens = null; state.ntc = null; state.msgsum = null; };
 
   // ---------- shared candidate logic ----------
   const stageIdx = (s) => ORDER.indexOf(s || "");
@@ -660,7 +663,7 @@
   document.addEventListener("keydown", () => { viaKeys = true; }, true);
   document.addEventListener("pointerdown", () => { viaKeys = false; }, true);
   // Every filter at any: what Clear all and a quick view start from
-  const NOFILTER = { stageFilter: "all", statusFilter: "all", srcFilter: "all", agentFilter: "all", confFilter: "all", callFilter: "all", cvFilter: "all", dueFilter: "all" };
+  const NOFILTER = { stageFilter: "all", statusFilter: "all", srcFilter: "all", agentFilter: "all", confFilter: "all", callFilter: "all", cvFilter: "all", dueFilter: "all", replyFilter: "all" };
   const fmtN = (n) => Number(n).toLocaleString("en-GB");
   // The main line's Stage, Status and My call, each as wide as its picked label: measured on a one-option copy, so the browser's own font,
   // padding and arrow count (studio.css clamps it; 23 Nov review: "Stage: First intervie" in a fixed 180px). Not where the select is hidden
@@ -675,7 +678,7 @@
   // the web font's widths, also when it arrives after the list's first draw (ready can be settled before its load has started)
   if (document.fonts) { const refit = () => { if (state.view === "candidates") fitSelects($("#view")); }; document.fonts.ready.then(refit); document.fonts.addEventListener("loadingdone", refit); }
   async function renderCandidates(view) {
-    await need("candidates", "decisions", "screens");
+    await need("candidates", "decisions", "screens", "msgsum");
     clearTimeout(qTimer); qTimer = 0;  // this draw takes the search as it stands
     const me = state.boot.who, person = /@/.test(me || ""), tab = state.roleFilter, q = fold(state.search.trim()), t0 = today();
     const in7 = (() => { const d = new Date(t0 + "T12:00:00"); d.setDate(d.getDate() + 7); return localDay(d); })();
@@ -688,9 +691,14 @@
     // Every record's values, worked out once per draw; the filters, their counts, the buttons' counts and the sort read them (23 Nov audit:
     // they were worked out again for every count and filter). Due: late counts records in play only, as the list's "late" does.
     const dueOf = (c) => { const d = dayOf(c.due); return !d ? "none" : daysLate(c) > 0 ? "late" : d >= t0 && d <= in7 ? "soon" : "later"; };
+    // Replies by message, not by stage (Yana, 15 Dec): the Replied status is a stage a candidate leaves at the first call, and her reader marks
+    // LinkedIn threads read, so a later reply could go unseen. Awaiting: their newest message is newer than any of ours (logged ones count);
+    // a closed record awaits nothing.
+    const replyOf = (c) => { const m = (state.msgsum || {})[c.id], t = (x) => Date.parse(x || "") || 0;
+      return !m || !m.last_in_any_at || CLOSED.includes(c.stage) ? "none" : t(m.last_in_any_at) > t(m.last_out_at) ? "awaiting" : "answered"; };
     const V = new Map(state.candidates.map((c) => { const blind = blindNow(c);
       return [c, { tab: isClosedRole(roleOf(c.role_id)) ? "closed" : c.role_id, stage: groupOf(c), status: statusOf(c), src: sourceOf(c), call: callKey(c),
-        agent: blind ? "blind" : c.agent_call || "none", conf: blind ? "blind" : c.confidence || "none", cv: c.cv_check || "none", due: dueOf(c),
+        agent: blind ? "blind" : c.agent_call || "none", conf: blind ? "blind" : c.confidence || "none", cv: c.cv_check || "none", due: dueOf(c), reply: replyOf(c),
         p: Object.fromEntries((screensOf(c) || []).filter((r) => r.by && r.call).map((r) => [r.by, r.call])),
         // what the search reads: the ID and the Next step too (23 Nov audit: "SD-0004" and a Next step's words found nothing), not Claude's
         // call while it is hidden
@@ -707,13 +715,13 @@
     const picks = (t, rows) => { const any = (k, x) => rows.some((c) => V.get(c)[k] === x), st = state.statusFilter;
       return Object.entries({ stage: state.stageFilter, status: st === "all" || okStatus.has(st) || (!STATUS_LIST.includes(st) && any("status", st)) ? st : "all",
         src: state.srcFilter === "all" || any("src", state.srcFilter) ? state.srcFilter : "all", call: state.callFilter, agent: state.agentFilter, conf: state.confFilter,
-        cv: cvOn(t) ? state.cvFilter : "all", due: state.dueFilter, ...Object.fromEntries(callers.map((w) => ["p:" + w, state.personFilters[w] || "all"])) }).filter(([, x]) => x !== "all"); };
+        cv: cvOn(t) ? state.cvFilter : "all", due: state.dueFilter, reply: state.replyFilter, ...Object.fromEntries(callers.map((w) => ["p:" + w, state.personFilters[w] || "all"])) }).filter(([, x]) => x !== "all"); };
     const base = rowsOf(tab), active = picks(tab, base), on = Object.fromEntries(active);
     state.statusFilter = on.status || "all"; state.srcFilter = on.src || "all"; state.cvFilter = on.cv || "all";
     // The list, and each dropdown's counts over the rows that pass every other filter and the search (23 Nov audit: with "Yana: No call yet"
     // the Status counts still read 3 Replied and 2 Rejected, none of them in the list; this replaces "within the role filter", Yuliia, 18 Oct):
     // a row that fails only one dropdown's own filter counts toward that dropdown's options
-    const KEYS = ["stage", "status", "src", "call", "agent", "conf", "cv", "due", ...callers.map((w) => "p:" + w)], tally = {}, list = [];
+    const KEYS = ["stage", "status", "src", "call", "agent", "conf", "cv", "due", "reply", ...callers.map((w) => "p:" + w)], tally = {}, list = [];
     const add = (k, x) => { const m = tally[k] || (tally[k] = {}); m[x] = (m[x] || 0) + 1; };
     for (const c of base) { const v = V.get(c); if (q && !v.text.includes(q)) continue;
       const miss = active.filter(([k, x]) => get(v, k) !== x);
@@ -764,10 +772,12 @@
     // Due (23 Nov audit: "late" couldn't be filtered or searched)
     const DUE_OPTS = [["late", "late"], ["soon", "next 7 days"], ["none", "no due date"]];
     const dueSel = `<select id="fdue" data-f="dueFilter" aria-label="Due">${opt("all", "Due: any", state.dueFilter)}${DUE_OPTS.map(([v, l]) => opt(v, `Due: ${l} (${n("due", v)})`, state.dueFilter)).join("")}</select>`;
+    const REPLY_OPTS = [["awaiting", "awaiting our reply"], ["answered", "we answered last"], ["none", "none from them"]];
+    const replySel = `<select id="freply" data-f="replyFilter" aria-label="Replies">${opt("all", "Replies: any", state.replyFilter)}${REPLY_OPTS.map(([v, l]) => opt(v, `Replies: ${l} (${n("reply", v)})`, state.replyFilter)).join("")}</select>`;
     // A filter set under More filters shows as a chip with an × (its own label, without the count)
     const word = (opts, x) => (opts.find(([v]) => v === x) || [x, x])[1];
     const LABEL = { src: (x) => `Source: ${x}`, call: (x) => `Call: ${word(CALL_OPTS, x)}`, agent: (x) => `Claude: ${word(AGENT_OPTS, x)}`, conf: (x) => `Confidence: ${x}`,
-      cv: (x) => `CV check: ${word(CV_OPTS, x)}`, due: (x) => `Due: ${word(DUE_OPTS, x)}` };
+      cv: (x) => `CV check: ${word(CV_OPTS, x)}`, due: (x) => `Due: ${word(DUE_OPTS, x)}`, reply: (x) => `Replies: ${word(REPLY_OPTS, x)}` };
     const hidden = active.filter(([k]) => !["stage", "status", "p:" + me].includes(k));
     const chips = hidden.map(([k, x]) => { const l = k.startsWith("p:") ? `${firstName(k.slice(2))}: ${word(PERSON_OPTS, x)}` : LABEL[k](x);
       return `<button type="button" class="chip fchip" data-unset="${h(k)}" aria-label="${h(`Remove the filter ${l}`)}">${h(l)}<span aria-hidden="true">×</span></button>`; }).join("");
@@ -775,8 +785,8 @@
     // button's records, nothing else filtered); picked again, it clears
     // (no "Overdue": Due is gone from the screens, 14 Dec 2026)
     const QV = person && tab === ownRole() ? [has("calls") ? ["mine", "Needs my call", { stageFilter: "Screening", personFilters: { [me]: "none" } }] : null,
-      ["interviews", "Interviews", { stageFilter: "First interview" }], ["waiting", "Waiting on candidate", { statusFilter: "Messaged" }]].filter(Boolean) : [];
-    const fits = (v, p) => (!p.stageFilter || v.stage === p.stageFilter) && (!p.statusFilter || v.status === p.statusFilter) && (!p.dueFilter || v.due === p.dueFilter)
+      ["interviews", "Interviews", { stageFilter: "First interview" }], ["awaiting", "Awaiting our reply", { replyFilter: "awaiting" }], ["waiting", "Waiting on candidate", { statusFilter: "Messaged" }]].filter(Boolean) : [];
+    const fits = (v, p) => (!p.stageFilter || v.stage === p.stageFilter) && (!p.statusFilter || v.status === p.statusFilter) && (!p.dueFilter || v.due === p.dueFilter) && (!p.replyFilter || v.reply === p.replyFilter)
       && Object.entries(p.personFilters || {}).every(([w, x]) => (v.p[w] || "none") === x);
     const isNow = (p) => !q && Object.keys(NOFILTER).every((k) => state[k] === (p[k] || "all")) && JSON.stringify(state.personFilters) === JSON.stringify(p.personFilters || {});
     const quick = QV.map(([k, l, p]) => `<button type="button" class="qview" data-qv="${k}" aria-pressed="${isNow(p)}">${h(l)} <b>${base.filter((c) => fits(V.get(c), p)).length}</b></button>`).join("");
@@ -834,7 +844,7 @@
       + `<button type="button" class="btn ghost ftoggle" id="ftoggle" aria-expanded="${!!state.filtersOpen}" aria-controls="fsel">Filters${behind ? ` · ${behind}` : ""}</button>`
       + `<div class="fsel" id="fsel"><div class="segphone">${segs}</div>${stageSel}${statusSel}${callers.includes(me) ? personSel(me) : ""}`
       + `<button type="button" class="btn ghost fmorebtn" id="fmorebtn" aria-expanded="${!!state.moreOpen}" aria-controls="fmore">More filters${hidden.length ? ` · ${hidden.length}` : ""}</button>`
-      + `<div class="fmore" id="fmore">${srcSel}${agentSel}${callers.filter((w) => w !== me).map(personSel).join("")}${confSel}${callSel}${cvSel}</div>${sortSel}</div>`
+      + `<div class="fmore" id="fmore">${replySel}${srcSel}${agentSel}${callers.filter((w) => w !== me).map(personSel).join("")}${confSel}${callSel}${cvSel}</div>${sortSel}</div>`
       + `<p class="ccount"><b>${fmtN(list.length)}</b> of ${fmtN(base.length)} · ${orderSay}${anyOn && !chips ? ` · ${clear}` : ""}</p></div>`
       + (quick || chips ? `<div class="fchips">${quick ? `<div class="qviews" role="group" aria-label="Quick views">${quick}</div>` : ""}${chips}${chips ? clear : ""}</div>` : "")
       + (list.length ? `<div class="tablewrap cands"><table><thead><tr>${cols.map(th).join("")}</tr></thead><tbody>${list.map(row).join("")}</tbody></table></div>`
