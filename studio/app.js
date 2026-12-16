@@ -2793,10 +2793,12 @@
   const caseInvites = (call) => call === "Invite" || call === "Check on the call";
   // differ: the person and Claude part ways (one invites, the other doesn't); unsure: the person's Not sure; none: no call on the answer yet
   const caseGroup = (r) => !r.person_call ? "none" : r.person_call === "Not sure" ? "unsure" : caseInvites(r.call) === (r.person_call === "Invite") ? "match" : "differ";
-  // the three screens, as in Resources (16 Dec 2026, Kostya: "make an interface lighter - recently you did good job with Resources"): the
-  // tiles (#screening), a tile's people as rows (#screening/<tile>), one person (#screening/<tile>/<ID>); the searches picked as everywhere else
-  const CASE_TILES = [["differ", "Calls differ", "Claude and the recruiter call it differently"], ["unsure", "Not sure", "The recruiter wasn't sure; Claude's pick is there"],
-    ["match", "Same call", "Claude and the recruiter agree"], ["none", "No call yet", "New replies waiting for the recruiter's call"], ["all", "All replies", "Everyone who answered the case"]];
+  // One screen (16 Dec 2026, Kostya: "let's return previous idea where candidates list goes on the left and when you press candidate's name
+  // you see on the right all their data"; before it "make an interface lighter", "i dont see tabs to switch between filters"): the groups as
+  // tabs with their counts and the role buttons on top, the people on the left, the one picked on the right. #screening[/<group>[/<ID>]].
+  // Why a call is what it is shows as structure, not prose (Kostya: "this has to be structured"): each part with its score and the words
+  // that decided it, No first, and the rule line that turns them into the call.
+  const CASE_TILES = [["differ", "Calls differ"], ["unsure", "Not sure"], ["match", "Same call"], ["none", "No call yet"], ["all", "All replies"]];
   const pctText = (n) => n === null || n === undefined ? "–" : `${n}%`;
   const scrLink = (...p) => "#" + ["screening", ...p].map(encodeURIComponent).join("/");
   // whose call: the reader's own carries no name (14 Dec 2026, Kostya on the card: the reader's name is never shown to them)
@@ -2829,78 +2831,94 @@
     const [, grp, cid] = decodeURIComponent((location.hash || "").slice(1)).split("/");
     // names and cities come with the replies (no candidate list to wait for); the list's rows only where an older Worker sent none
     const byId = new Map(reviews.map((r) => [r.candidate_id, r.name ? { name: r.name, location: r.location } : (state.candidates || []).find((c) => c.id === r.candidate_id) || {}]));
-    const g = CASE_TILES.some(([k]) => k === grp) ? grp : "", r = cid ? reviews.find((x) => x.candidate_id === cid) : null;
-    if (cid && !r) notice(`${cid} has no answer to a case in the searches picked.`, true);
-    view.innerHTML = r ? casePerson(r, byId, g || "all") : g ? caseRows(g, byId) : caseHome();
-    // a search picked keeps the tile, and leaves a person who isn't in it
-    bindSeg(view, "role", (v) => { state.roleFilter = v; state.scrRolePicked = true; store.set("studio-rolefilter", v); const to = g ? scrLink(g) : "#screening";
+    const n = (k) => k === "all" ? reviews.length : reviews.filter((x) => caseGroup(x) === k).length;
+    // the group: the address's, else Calls differ when there are any, else All replies
+    const g = CASE_TILES.some(([k]) => k === grp) ? grp : n("differ") ? "differ" : "all", list = caseList(g, byId);
+    const r = (cid && list.find((x) => x.candidate_id === cid)) || list[0] || null;
+    if (cid && (!r || r.candidate_id !== cid)) notice(`${cid} isn't in ${CASE_TILES.find(([k]) => k === g)[1]} for the searches picked.`, true);
+    const crit = cases.map((k) => `<button type="button" class="btn ghost small" data-crit="${h(k.id)}">How Claude scores${cases.length > 1 ? ` · ${h(roleName(k.role_id))}` : ""}</button>`).join("");
+    view.innerHTML = head("Screening", cases.length ? `${cases.map((k) => h(rubrics[k.id].title)).join(", ")}: every reply, Claude's call next to the recruiter's.` : "", crit ? `<div class="chips">${crit}</div>` : "") +
+      `<div class="toolbar">${seg("scrgrp", CASE_TILES.map(([k, t]) => [k, t, n(k)]), g)}${roleSeg({ noClosed: true, cur: tab, counts: state.caseCounts })}</div>` +
+      (!cases.length ? `<div class="card empty">No written case for this search yet.</div>`
+        : !list.length ? `<div class="card empty">Nobody here.</div>`
+        : `<div class="casegrid"><div class="caselist">${list.map((x) => caseRow(x, byId, x === r)).join("")}</div>${caseDetail(r, byId)}</div>`);
+    // a search picked keeps the group; a group picked starts at its first person
+    bindSeg(view, "role", (v) => { state.roleFilter = v; state.scrRolePicked = true; store.set("studio-rolefilter", v); const to = scrLink(g);
       if (location.hash !== to) location.hash = to; else renderScreening(view); });
-    bindSeg(view, "scrgrp", (v) => { location.hash = scrLink(v); });  // the tiles as tabs over a tile's rows
-    view.querySelectorAll("tr.clickable[data-href]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = tr.dataset.href; }));
-    view.querySelectorAll("[data-crit]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); openCaseCriteria(rubrics[b.dataset.crit]); }));
-    if (r) bindCaseDetail(view);
+    bindSeg(view, "scrgrp", (v) => { location.hash = scrLink(v); });
+    // a row picks its person: the rows and the detail change in place, so the list keeps its scroll; the address follows without a new entry
+    view.querySelectorAll(".caserow").forEach((b) => b.addEventListener("click", () => {
+      const x = state.caseData.reviews.find((y) => y.candidate_id === b.dataset.cid), old = view.querySelector(".casedetail");
+      if (!x || !old) return;
+      view.querySelectorAll(".caserow").forEach((y) => y.setAttribute("aria-current", String(y === b)));
+      old.outerHTML = caseDetail(x, byId); bindCaseDetail(view);
+      histReplace(null, scrLink(g, x.candidate_id));
+      const d = view.querySelector(".casedetail"), top = d.getBoundingClientRect().top;
+      if (top < 52 || top > window.innerHeight - 80) d.scrollIntoView({ block: "start" });  // (under 900px the detail sits below the list)
+    }));
+    view.querySelectorAll("[data-crit]").forEach((b) => b.addEventListener("click", () => openCaseCriteria(rubrics[b.dataset.crit])));
+    bindCaseDetail(view);
   }
-  // a tile's people, in one order everywhere (the rows and a person's Previous / Next): Claude's call, then the overall score, then the name
+  // a group's people, in one order: Claude's call, then the overall score, then the name
   function caseList(grp, byId) {
     return state.caseData.reviews.filter((r) => grp === "all" || caseGroup(r) === grp)
       .sort((a, b) => (CASE_RANK[a.call] ?? 9) - (CASE_RANK[b.call] ?? 9) || ((b.scores.overall ?? -1) - (a.scores.overall ?? -1))
         || String((byId.get(a.candidate_id) || {}).name || "").localeCompare(String((byId.get(b.candidate_id) || {}).name || "")));
   }
-  // the first screen: the tiles with their counts, and each case's criteria
-  function caseHome() {
-    const { tab, cases, rubrics, reviews } = state.caseData;
-    const n = (k) => k === "all" ? reviews.length : reviews.filter((r) => caseGroup(r) === k).length;
-    const tiles = CASE_TILES.map(([k, t, line]) => `<a class="card restile" href="${h(scrLink(k))}"><span class="eyebrow">${n(k) === 1 ? "1 person" : `${n(k)} people`}</span><h3>${h(t)}</h3><p class="muted">${h(line)}</p></a>`).join("");
-    const crit = cases.map((k) => `<a class="card restile" href="#" data-crit="${h(k.id)}"><span class="eyebrow">${h(roleName(k.role_id))} · ${h(rubrics[k.id].title)}</span><h3>How Claude scores</h3><p class="muted">The question, what counts and the call</p></a>`).join("");
-    return head("Screening", cases.length ? "Replies to the written case, with Claude's read next to the call made on each." : "") + `<div class="toolbar">${roleSeg({ noClosed: true, cur: tab, counts: state.caseCounts })}</div>` +
-      (cases.length ? `<div class="resgrid">${tiles}${crit}</div>` : `<div class="card empty">No written case for this search yet.</div>`);
+  // the answer's parts that aren't a Yes, No first: the structured why of the list and the detail
+  function caseMisses(r) {
+    const s = r.scores || {}, rub = state.caseData.rubrics[r.case_id] || {};
+    return (rub.answer || []).map((k) => ({ k, x: (s.answer || {})[k.id] || {} })).filter(({ x }) => x.score === 0 || x.score === 1).sort((a, b) => a.x.score - b.x.score);
   }
-  // a tile's people: one row each, the reason cut to two lines
-  function caseRows(grp, byId) {
-    const { tab, cases, reviews } = state.caseData, [, title, line] = CASE_TILES.find(([k]) => k === grp), list = caseList(grp, byId);
-    const recs = [...new Set(cases.map((k) => loginOf(roleOf(k.role_id).recruiter)))], recHead = recs.length === 1 && recs[0] ? caseWho(recs[0]) : "Recruiter's call";
-    const several = cases.length > 1, n = (k) => k === "all" ? reviews.length : reviews.filter((r) => caseGroup(r) === k).length;
-    // the tiles as tabs here, so another tile is one click away (16 Dec, Kostya: "i dont see tabs to switch between filters")
-    return `<p class="crumbs"><a href="#screening">Screening</a></p>` + head(title, h(line)) +
-      `<div class="toolbar">${seg("scrgrp", CASE_TILES.map(([k, t]) => [k, t, n(k)]), grp)}${roleSeg({ noClosed: true, cur: tab, counts: state.caseCounts })}</div>` +
-      (list.length ? `<div class="tablewrap resrows"><table class="restable caserows"><thead><tr><th>Name</th>${several ? "<th>Search</th>" : ""}<th>Claude</th><th>${h(recHead)}</th><th>Overall</th><th>Why</th></tr></thead><tbody>${
-        list.map((r) => { const to = scrLink(grp, r.candidate_id), c = byId.get(r.candidate_id) || {};
-          return `<tr class="clickable" data-href="${h(to)}"><td><a class="name" href="${h(to)}">${h(c.name || r.candidate_id)}</a></td>${several ? `<td>${h(roleName(r.role_id))}</td>` : ""}` +
-            `<td>${casePill(r.call)}</td><td>${r.person_call ? casePill(r.person_call) : '<span class="muted small">–</span>'}</td><td class="nowrap">${h(pctText(r.scores.overall))}</td>` +
-            `<td><span class="casewhy2">${h(r.reason)}</span></td></tr>`; }).join("")}</tbody></table></div>`
-      : `<div class="card empty">${cases.length ? "Nobody here." : "No written case for this search yet."}</div>`);
+  const caseMissLine = (r) => { if ((r.scores || {}).answered_case === false) return "No answer to the case";
+    const m = caseMisses(r), no = m.filter((y) => y.x.score === 0).map((y) => y.k.label), part = m.filter((y) => y.x.score === 1).map((y) => y.k.label);
+    return [no.length ? `No: ${no.join(", ")}` : "", part.length ? `Partly: ${part.join(", ")}` : ""].filter(Boolean).join(" · ") || "Every part Yes"; };
+  function caseRow(r, byId, cur) {
+    const c = byId.get(r.candidate_id) || {};
+    return `<button type="button" class="caserow" data-cid="${h(r.candidate_id)}" aria-current="${!!cur}">
+      <span class="crtop"><span class="crname">${h(c.name || r.candidate_id)}</span><span class="crpct">${h(pctText(r.scores.overall))}</span></span>
+      <span class="crcalls"><span class="muted small">Claude</span>${casePill(r.call)}${r.person_call ? `<span class="muted small">${h(caseWhoShort(r.person_by))}</span>${casePill(r.person_call)}` : ""}</span>
+      <span class="crmiss">${h(caseMissLine(r))}</span></button>`;
   }
-  // one person: the calls and why first, then the reply in full, the answer part by part; the CV folded; the intro-call questions; the
-  // recruiter's own call; Previous and Next in the tile's order
-  function casePerson(r, byId, grp) {
+  // the rule that made the call, in its own words (the criteria file's rule)
+  const caseRule = (r) => { const s = r.scores || {};
+    return r.call === "No answer" ? "They didn't answer the case, so nothing is scored."
+      : r.call === "Invite" ? "No part of the answer is No, so Invite."
+      : r.call === "Check on the call" ? `A part of the answer is No, but the overall score is ${pctText(s.overall)} (70% or more), so the CV still earns an intro call.`
+      : `A part of the answer is No and the overall score is ${pctText(s.overall)} (under 70%), so Decline.`; };
+  // the person picked, on the right: the two calls, the rule, the why as rows (the parts not a Yes first, each with the words that decided it),
+  // where the calls part, the reply in full, the CV folded, the intro-call questions, the recruiter's own call
+  function caseDetail(r, byId) {
     const c = byId.get(r.candidate_id) || {}, s = r.scores || {}, rubric = state.caseData.rubrics[r.case_id] || {};
-    const [, gt] = CASE_TILES.find(([k]) => k === grp), list = caseList(grp, byId), i = list.findIndex((x) => x.candidate_id === r.candidate_id);
-    const near = (x, arrow) => x ? `<a href="${h(scrLink(grp, x.candidate_id))}">${arrow === "‹" ? "‹ " : ""}${h((byId.get(x.candidate_id) || {}).name || x.candidate_id)}${arrow === "›" ? " ›" : ""}</a>` : "<span></span>";
-    const part = (crit, got) => `<table class="casetable"><tbody>${crit.map((k) => { const x = (got || {})[k.id] || {}, sc = CASE_SCORE[x.score];
-      return `<tr><th scope="row">${h(k.label)}</th><td class="cdsc">${sc ? pill(sc[0], sc[1]) : '<span class="muted small">not scored</span>'}</td><td>${x.quote ? `<q>${h(x.quote)}</q>` : ""}</td></tr>`; }).join("")}</tbody></table>`;
+    const row = (k, x) => { const sc = CASE_SCORE[x.score];
+      return `<tr><th scope="row">${h(k.label)}</th><td class="cdsc">${sc ? pill(sc[0], sc[1]) : '<span class="muted small">not scored</span>'}</td><td>${x.quote ? `<q>${h(x.quote)}</q>` : ""}</td></tr>`; };
+    // the answer's parts in the order that explains the call: No, then Partly, then Yes, then not scored
+    const ORDER_SC = { 0: 0, 1: 1, 2: 2 };
+    const parts = (rubric.answer || []).map((k) => ({ k, x: (s.answer || {})[k.id] || {} })).sort((a, b) => (ORDER_SC[a.x.score] ?? 3) - (ORDER_SC[b.x.score] ?? 3));
     const asks = Array.isArray(s.ask) ? s.ask : [];
     const showDiff = r.differs && r.person_call && (s.differs_for || "") === r.person_call;
     const asked = [r.asked_at ? `Asked ${fmt(r.asked_at)}` : "", r.reply_at ? `replied ${fmt(r.reply_at)}` : ""].filter(Boolean).join(", ");
     const cvNote = s.cv_basis === "record only" ? "No CV file: scored from the card's facts." : s.cv_basis === "CV file not readable" ? "The CV file couldn't be read: scored from the card's facts." : "";
-    return `<p class="crumbs"><a href="#screening">Screening</a><span class="muted"> / </span><a href="${h(scrLink(grp))}">${h(gt)}</a></p>` +
-      head(c.name || r.candidate_id, [s.employer_line, c.location].filter(Boolean).map(h).join(" · "), `<button type="button" class="btn ghost small" data-open="${h(r.candidate_id)}">Open card</button>`) +
-      `<div class="rescase casedetail" data-cid="${h(r.candidate_id)}">
-      <section class="card"><div class="cdcalls">
+    return `<article class="card casedetail" data-cid="${h(r.candidate_id)}">
+      <div class="cdhead"><div><h3>${h(c.name || r.candidate_id)}</h3>${[s.employer_line, c.location].filter(Boolean).length ? `<p class="muted small">${[s.employer_line, c.location].filter(Boolean).map(h).join(" · ")}</p>` : ""}</div>
+        <button type="button" class="btn ghost small" data-open="${h(r.candidate_id)}">Open card</button></div>
+      <div class="cdcalls">
         <div><span class="eyebrow">Claude</span><p>${casePill(r.call)}<span class="muted small cdnums">Overall ${h(pctText(s.overall))} · answer ${h(pctText(s.answer_pct))} · CV ${h(pctText(s.cv_pct))}</span></p></div>
         <div><span class="eyebrow">${h(caseWho(r.person_by))}</span><p>${r.person_call ? `${casePill(r.person_call)}${r.person_note ? ` <span class="small">"${h(r.person_note)}"</span>` : ""}` : '<span class="muted small">No call yet</span>'}</p></div>
       </div>
-      <p class="cdwhy">${h(r.reason)}</p>${showDiff ? `<p class="small cddiff"><span class="lbl">Where the calls part</span> ${h(r.differs)}</p>` : ""}</section>
-      <section class="card"><h3>Their reply</h3><div class="casereply">${h(r.reply)}</div>${asked ? `<p class="muted small">${h(asked)}</p>` : ""}</section>
-      ${s.answered_case === false ? "" : `<section class="card"><h3>The answer, part by part · ${h(pctText(s.answer_pct))}</h3>${part(rubric.answer || [], s.answer)}</section>`}
-      <details class="fold"><summary>The CV · ${h(pctText(s.cv_pct))}</summary>${part(rubric.cv || [], s.cv)}${cvNote ? `<p class="muted small">${h(cvNote)}</p>` : ""}</details>
-      ${asks.length ? `<section class="card"><h3>Ask on the intro call</h3><ul>${asks.map((a) => `<li>${h(a.ask)}</li>`).join("")}</ul></section>` : ""}
+      <p class="cdrule small"><span class="lbl">The call</span>${h(caseRule(r))}</p>
+      ${s.answered_case === false ? `<p class="small">${h(s.not_answered_note || r.reason)}</p>`
+        : `<div><h4>Why</h4><table class="casetable"><tbody>${parts.map(({ k, x }) => row(k, x)).join("")}</tbody></table></div>`}
+      ${showDiff ? `<p class="small cddiff"><span class="lbl">Where the calls part</span>${h(r.differs)}</p>` : ""}
+      <details class="fold plain cdcv"><summary>The CV · ${h(pctText(s.cv_pct))}</summary><table class="casetable"><tbody>${(rubric.cv || []).map((k) => row(k, (s.cv || {})[k.id] || {})).join("")}</tbody></table>${cvNote ? `<p class="muted small">${h(cvNote)}</p>` : ""}</details>
+      <div><h4>Their reply</h4><div class="casereply">${h(r.reply)}</div>${asked ? `<p class="muted small">${h(asked)}</p>` : ""}</div>
+      ${asks.length ? `<div><h4>Ask on the intro call</h4><ul class="cdasks">${asks.map((a) => `<li>${h(a.ask)}</li>`).join("")}</ul></div>` : ""}
       ${caseMine(r.role_id) ? (() => { const dr = state.caseDraft[r.candidate_id] || {}, cur = dr.call ?? (r.person_call || ""), note = dr.note ?? (r.person_note || "");
         // a form, so a pick or a note not saved yet holds the minute's refresh and the reload (editing, unsavedAnywhere; review, 15 Dec)
-        return `<form class="card cdset"${state.caseDraft[r.candidate_id] ? ' data-dirty="1"' : ""}><h3>Call on this answer</h3>${seg("casecall", [["Invite", "Invite"], ["Not sure", "Not sure"], ["Decline", "Decline"]], cur)}
+        return `<form class="cdset"${state.caseDraft[r.candidate_id] ? ' data-dirty="1"' : ""}><h4>Call on this answer</h4>${seg("casecall", [["Invite", "Invite"], ["Not sure", "Not sure"], ["Decline", "Decline"]], cur)}
         <input type="text" class="cdnote" name="note" maxlength="1000" placeholder="Why, in a few words" value="${h(note)}">
         <button type="submit" class="btn small">Save</button></form>`; })() : ""}
-      <p class="casenav">${near(list[i - 1], "‹")}${near(i >= 0 ? list[i + 1] : null, "›")}</p>
-    </div>`;
+    </article>`;
   }
   // the detail's buttons: Open card, and the person's own call (pick, a note, Save) where the call is theirs
   function bindCaseDetail(view) {
@@ -2920,9 +2938,9 @@
       try {
         await api(`cases/${encodeURIComponent(stored.case_id)}/${encodeURIComponent(cid)}`, "PUT", { call, note });
         delete state.caseDraft[cid]; state.caseCache = null;  // read again with the call saved
-        // the person stays on screen under the tile they are in now (a Not sure made a call leaves Not sure)
-        const [, grp] = decodeURIComponent((location.hash || "").slice(1)).split("/"), saved = { ...stored, person_call: call };
-        const to = scrLink(grp === "all" || !grp ? "all" : caseGroup(saved), cid);
+        // the person stays picked, under the group they are in now (a Not sure made a call leaves Not sure)
+        const grp = (view.querySelector('[data-seg="scrgrp"] button[aria-pressed="true"]') || {}).dataset?.v || "all", saved = { ...stored, person_call: call };
+        const to = scrLink(grp === "all" ? "all" : caseGroup(saved), cid);
         notice("");
         if (location.hash !== to) location.hash = to; else await renderScreening(view);
       } catch (err) { btn.disabled = false; }
