@@ -1198,40 +1198,29 @@ button.dlater[aria-expanded="true"]::after{content:"–"}
 .ovscorebox .ovrow{align-items:center}
 .ovsc{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 16px;margin-left:auto;font-size:14px;color:var(--muted)}
 .ovsc b{color:var(--ink);font-weight:600;margin-left:4px}
-/* Screening > Case answers (15 Dec 2026; one screen again, 16 Dec): the groups as tabs and the role buttons, the people on the left, the
-   one picked on the right, the why as rows */
-.casegrid{display:grid;grid-template-columns:minmax(250px,300px) minmax(0,1fr);gap:14px;align-items:start;margin-top:14px}
-.caselist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:auto;max-height:calc(100vh - 120px);position:sticky;top:64px}
-.caserow{display:flex;flex-direction:column;gap:5px;text-align:left;font:inherit;color:var(--text);background:none;border:none;border-bottom:1px solid var(--line);padding:11px 14px;cursor:pointer}
-.caserow:last-child{border-bottom:none}
-.caserow:hover{background:var(--bg)}
-.caserow[aria-current="true"]{background:var(--white);box-shadow:inset 3px 0 0 var(--ink)}
-.caserow .crtop{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+/* Screening > Case answers (16 Dec 2026, in Studio's own parts): the people on the left, the one picked on the right. The rows, the calls
+   (.drow), Claude's read (.critlist/.crow) and the part bars (.rsec) are the candidate card's; only the layout is Screening's */
+.casegrid{display:grid;grid-template-columns:minmax(220px,260px) minmax(0,1fr);gap:14px;align-items:start}
+.caselist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:hidden}
+.caselbl{padding:10px 14px 6px}
+.caserow{display:flex;flex-direction:column;gap:6px;text-align:left;font:inherit;color:var(--text);background:none;border:none;border-top:1px solid var(--line);padding:10px 14px;cursor:pointer}
+.caserow:hover{background:var(--white)}
+.caserow[aria-current="true"]{box-shadow:inset 3px 0 0 var(--accent)}
 .caserow .crname{font-weight:600;color:var(--ink)}
-.caserow .crpct{font-family:var(--m);font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;flex:none}
-.caserow .crcalls{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-.caserow .crmiss{font-size:12.5px;color:var(--muted);line-height:1.4}
-.casedetail{display:flex;flex-direction:column;gap:16px;min-width:0;scroll-margin-top:64px}
+.caserow .crcalls{display:flex;gap:6px;flex-wrap:wrap}
+.casecol{display:flex;flex-direction:column;gap:14px;min-width:0;scroll-margin-top:64px}
+.casedetail{display:flex;flex-direction:column;gap:14px;min-width:0}
 .casedetail h3{font-size:20px}
-.casedetail h4{font-family:var(--m);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500;margin:0 0 6px}
+.casedetail h3 a.name{text-decoration:none;color:var(--ink)}
+.casedetail h3 a.name:hover{text-decoration:underline}
 .casedetail p{margin:0}
 .cdhead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
-.cdcalls{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.cdcalls>div{background:var(--white);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
-.cdnums{display:block;margin-top:2px}
-.cdrule,.cddiff{color:var(--text);max-width:76ch;line-height:1.5}
-.cdrule .lbl,.cddiff .lbl{font-family:var(--m);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-right:8px}
-.casetable{width:100%;min-width:0;border-collapse:collapse;font-size:14px;table-layout:fixed}
-.casetable tbody tr:nth-child(even) td{background:none}
-.casetable th{font-family:var(--f);font-size:14px;letter-spacing:0;text-transform:none;color:var(--ink);font-weight:600;white-space:normal;width:32%;padding:8px 10px 8px 0}
-.casetable td{padding:8px 10px 8px 0;white-space:normal;overflow-wrap:anywhere}
-.casetable td.cdsc{width:84px}
-.casetable q{color:var(--text)}
-.casetable tr:last-child th{border-bottom:none}
-.cdcv>summary{font-family:var(--m);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
-.casereply{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14.5px;line-height:1.6;background:var(--white);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:6px}
+.cdcalls{display:flex;flex-direction:column;gap:8px}
+.cdset{margin:0}
+.casereply{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.6;margin:0}
 .cdasks{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:14px}
-.cdset{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);padding-top:14px}
-.cdset h4{width:100%}
-.cdset .cdnote{flex:1;min-width:200px;width:auto}
-@media (max-width:900px){.casegrid{grid-template-columns:1fr}.caselist{position:static;max-height:none}.cdcalls{grid-template-columns:1fr}}
+@media (max-width:900px){.casegrid{grid-template-columns:1fr}}
+.cdcalls .drow.ro{grid-template-columns:72px max-content minmax(0,1fr)}
+.cdcalls .drow.ro>.dreason{font-size:14px;color:var(--text)}
+.cdcalls .drow.dmine{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cdcalls .drow.dmine>textarea{flex:1;min-width:180px;min-height:0;height:38px;resize:none;padding:8px 11px;font-size:13px;line-height:1.5}
