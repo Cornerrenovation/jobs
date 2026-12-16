@@ -2795,27 +2795,37 @@
   // the call on the answer is the search's recruiter's (the Worker says so too); anyone's while the search has none
   const caseMine = (roleId) => { const rec = loginOf(roleOf(roleId).recruiter); return !rec || (state.boot && rec === state.boot.who); };
   // the searches picked (the role buttons), their cases and every reply, read fresh on each draw of the view (the minute's refresh too)
-  async function renderCases(view) {
-    await need("candidates");
+  // every open search's cases and replies, read once and kept while nothing changed in Studio (the change counter: state.boot.version), so
+  // moving between the tiles, the rows and a person draws at once (16 Dec, Kostya: "when i switch tabs it's huge delay before content loads")
+  async function caseRead() {
+    const ver = state.boot && state.boot.version;
+    if (state.caseCache && state.caseCache.ver === ver) return state.caseCache;
     const open = openRoles().map((r) => r.id), listed = ((await api("cases", "GET", null, [])) || []).filter((k) => open.includes(k.role_id));
+    const got = await Promise.all(listed.map((k) => api("cases/" + encodeURIComponent(k.id), "GET", null, null)));
+    return (state.caseCache = { ver, listed: listed.filter((k, i) => got[i]), data: Object.fromEntries(listed.map((k, i) => [k.id, got[i]]).filter(([, d]) => d)) });
+  }
+  async function renderCases(view) {
+    const { listed, data } = await caseRead(), open = openRoles().map((r) => r.id);
     // the search picked elsewhere (Candidates) opens Screening only when it has a case; else All roles (16 Dec: Kostya's remembered Brand &
     // Content opened an empty page). A search picked here stays picked, case or not.
     let tab = state.roleFilter === "closed" ? "all" : state.roleFilter;
     if (tab !== "all" && !state.scrRolePicked && !listed.some((k) => k.role_id === tab)) tab = "all";
-    state.caseCounts = Object.fromEntries([["all", listed.reduce((s, k) => s + (k.n || 0), 0)], ...open.map((id) => [id, listed.filter((k) => k.role_id === id).reduce((s, k) => s + (k.n || 0), 0)])]);
+    const replies = (id) => listed.filter((k) => id === "all" || k.role_id === id).reduce((s, k) => s + data[k.id].reviews.length, 0);
+    state.caseCounts = Object.fromEntries([["all", replies("all")], ...open.map((id) => [id, replies(id)])]);
     const cases = listed.filter((k) => tab === "all" || k.role_id === tab);
-    const got = await Promise.all(cases.map((k) => api("cases/" + encodeURIComponent(k.id), "GET", null, null)));
     const rubrics = {}, reviews = [];
-    got.forEach((d, i) => { if (!d) return; rubrics[cases[i].id] = d.rubric; d.reviews.forEach((r) => reviews.push({ ...r, role_id: cases[i].role_id })); });
-    state.caseData = { tab, cases: cases.filter((k) => rubrics[k.id]), rubrics, reviews };
+    cases.forEach((k) => { rubrics[k.id] = data[k.id].rubric; data[k.id].reviews.forEach((r) => reviews.push({ ...r, role_id: k.role_id })); });
+    state.caseData = { tab, cases, rubrics, reviews };
     const [, grp, cid] = decodeURIComponent((location.hash || "").slice(1)).split("/");
-    const byId = new Map((state.candidates || []).map((c) => [c.id, c]));
+    // names and cities come with the replies (no candidate list to wait for); the list's rows only where an older Worker sent none
+    const byId = new Map(reviews.map((r) => [r.candidate_id, r.name ? { name: r.name, location: r.location } : (state.candidates || []).find((c) => c.id === r.candidate_id) || {}]));
     const g = CASE_TILES.some(([k]) => k === grp) ? grp : "", r = cid ? reviews.find((x) => x.candidate_id === cid) : null;
     if (cid && !r) notice(`${cid} has no answer to a case in the searches picked.`, true);
     view.innerHTML = r ? casePerson(r, byId, g || "all") : g ? caseRows(g, byId) : caseHome();
     // a search picked keeps the tile, and leaves a person who isn't in it
     bindSeg(view, "role", (v) => { state.roleFilter = v; state.scrRolePicked = true; store.set("studio-rolefilter", v); const to = g ? scrLink(g) : "#screening";
       if (location.hash !== to) location.hash = to; else renderScreening(view); });
+    bindSeg(view, "scrgrp", (v) => { location.hash = scrLink(v); });  // the tiles as tabs over a tile's rows
     view.querySelectorAll("tr.clickable[data-href]").forEach((tr) => tr.addEventListener("click", (e) => { if (!e.target.closest("a")) location.hash = tr.dataset.href; }));
     view.querySelectorAll("[data-crit]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); openCaseCriteria(rubrics[b.dataset.crit]); }));
     if (r) bindCaseDetail(view);
@@ -2837,10 +2847,12 @@
   }
   // a tile's people: one row each, the reason cut to two lines
   function caseRows(grp, byId) {
-    const { tab, cases } = state.caseData, [, title, line] = CASE_TILES.find(([k]) => k === grp), list = caseList(grp, byId);
+    const { tab, cases, reviews } = state.caseData, [, title, line] = CASE_TILES.find(([k]) => k === grp), list = caseList(grp, byId);
     const recs = [...new Set(cases.map((k) => loginOf(roleOf(k.role_id).recruiter)))], recHead = recs.length === 1 && recs[0] ? caseWho(recs[0]) : "Recruiter's call";
-    const several = cases.length > 1;
-    return `<p class="crumbs"><a href="#screening">Screening</a></p>` + head(title, h(line)) + `<div class="toolbar">${roleSeg({ noClosed: true, cur: tab, counts: state.caseCounts })}</div>` +
+    const several = cases.length > 1, n = (k) => k === "all" ? reviews.length : reviews.filter((r) => caseGroup(r) === k).length;
+    // the tiles as tabs here, so another tile is one click away (16 Dec, Kostya: "i dont see tabs to switch between filters")
+    return `<p class="crumbs"><a href="#screening">Screening</a></p>` + head(title, h(line)) +
+      `<div class="toolbar">${seg("scrgrp", CASE_TILES.map(([k, t]) => [k, t, n(k)]), grp)}${roleSeg({ noClosed: true, cur: tab, counts: state.caseCounts })}</div>` +
       (list.length ? `<div class="tablewrap resrows"><table class="restable caserows"><thead><tr><th>Name</th>${several ? "<th>Search</th>" : ""}<th>Claude</th><th>${h(recHead)}</th><th>Overall</th><th>Why</th></tr></thead><tbody>${
         list.map((r) => { const to = scrLink(grp, r.candidate_id), c = byId.get(r.candidate_id) || {};
           return `<tr class="clickable" data-href="${h(to)}"><td><a class="name" href="${h(to)}">${h(c.name || r.candidate_id)}</a></td>${several ? `<td>${h(roleName(r.role_id))}</td>` : ""}` +
@@ -2897,7 +2909,7 @@
       btn.disabled = true;
       try {
         await api(`cases/${encodeURIComponent(stored.case_id)}/${encodeURIComponent(cid)}`, "PUT", { call, note });
-        delete state.caseDraft[cid];
+        delete state.caseDraft[cid]; state.caseCache = null;  // read again with the call saved
         // the person stays on screen under the tile they are in now (a Not sure made a call leaves Not sure)
         const [, grp] = decodeURIComponent((location.hash || "").slice(1)).split("/"), saved = { ...stored, person_call: call };
         const to = scrLink(grp === "all" || !grp ? "all" : caseGroup(saved), cid);
