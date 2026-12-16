@@ -1133,6 +1133,10 @@
     // (Kostya, 14 Dec 2026, "where was UI lost with spacing": the Overview's own rows, a step per row, each opening Scorecards)
     const lines = stages.map(([st, label]) => { const ks = cards.filter((k) => k.stage === st).sort((a, b) => (a.scorer === "ai") - (b.scorer === "ai") || scorerRank(a.scorer) - scorerRank(b.scorer));
       return `<button type="button" class="ovrow" data-tabgo="cards"><span class="rsec-t">${h(label)}</span><span class="ovsc">${ks.map((k) => { const v = avg(k); return `<span>${h(who(k))} <b>${v != null ? h(v.toFixed(2)) : "–"}</b></span>`; }).join("")}</span></button>`; });
+    // the written case first, the first step scored (16 Dec 2026): the recruiter's call, then Claude's with its overall score; opens its part
+    const kase = caseFor(c);
+    if (kase) { const r = kase.r, pt = casePersonText(r), cut = pt.lastIndexOf(": ");
+      lines.unshift(`<button type="button" class="ovrow" data-tabgo="case"><span class="rsec-t">${h(kase.rubric.title || "Case")}</span><span class="ovsc">${pt ? `<span>${h(pt.slice(0, cut))} <b>${h(r.person_call)}</b></span>` : ""}<span>Claude <b>${h(r.call || "–")}${r.call !== "No answer" && (r.scores || {}).overall != null ? ` · ${h(pctText(r.scores.overall))}` : ""}</b></span></span></button>`); }
     if (!lines.length) return "";
     return `<div class="ovrows ovscorebox" id="ovlater"><div class="ovhead"><span class="lbl">Scores so far</span></div>${lines.join("")}</div>`;
   }
@@ -1171,7 +1175,8 @@
   // (Application last, the oldest information; Claude's screening read just before it: Kostya, 14 Dec 2026, on Maria Cecilia's card)
   // then the order Kostya set the same evening: "Overview, Application, Claude's read, Scorecards, Messages" (Work sample after
   // Scorecards, Earlier calls last, where a card has them)
-  const TABS = ["app", "read", "cards", "ws", "msgs", "earlier"];
+  // (the written case's part after Claude's read, both screening reads: 16 Dec 2026)
+  const TABS = ["app", "read", "case", "cards", "ws", "msgs", "earlier"];
   const tabName = (c, k, title) => k === "msgs" ? (msgsOf(c).length ? `Messages ${msgsOf(c).length}` : "Messages") : title;
   function drawTabs(c) {
     const lay = isOpen(c.id) && $("#recbody .reclayout:not(.solo)"); if (!lay) return;
@@ -1186,9 +1191,10 @@
     nav.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => selectTab(b.dataset.tab, true)));
     bindLater(c);
     // the Overview's rows: one per part, its title and the part's own one-line summary (setSum keeps it current)
-    const rows = $("#ovrows", lay);
-    if (rows) { rows.innerHTML = have.map((k) => `<button type="button" class="ovrow" data-tabgo="${k}"><span class="rsec-t">${h(tabName(c, k, title(k)))}</span><span class="rsec-s" data-ovsum="${k}">${h(sum(k))}</span></button>`).join("");
-      rows.hidden = !have.length; }
+    // (not the case's row where the Overview already leads with the case or lists it under Scores so far: the same line twice, review 16 Dec)
+    const rows = $("#ovrows", lay), ovk = have.filter((k) => !(k === "case" && lay.querySelector("#ovread [data-caselead], #ovlater [data-tabgo='case']")));
+    if (rows) { rows.innerHTML = ovk.map((k) => `<button type="button" class="ovrow" data-tabgo="${k}"><span class="rsec-t">${h(tabName(c, k, title(k)))}</span><span class="rsec-s" data-ovsum="${k}">${h(sum(k))}</span></button>`).join("");
+      rows.hidden = !ovk.length; }
     applyTab(lay);
   }
   // the part shown, its tab pressed; the text boxes of a part that was hidden are fitted to their text now (fitArea skips hidden ones)
@@ -1558,6 +1564,8 @@
     if (id) {  // the full row (CV, screening answers, written answer, first lines, the call sheets), this candidate's criteria and decisions
       // the work sample only from a Worker that has its routes (an older one would answer 404 into the console)
       // (read ahead when the pointer rested on it or went down on it, if that read is still good: readAhead)
+      // (the case reply read alongside, from the Screening tab's read: one more request only when Studio changed since it)
+      const caseP = caseOf(id);
       const pre = takeAhead(id), got = pre ? await pre.p : null;
       const [full, res, msgs, ws, dec, why] = got && pre.gen === aheadGen ? got : await Promise.all([api("candidates/" + encodeURIComponent(id)), api("criteria/results?candidate_id=" + encodeURIComponent(id)), api("messages?candidate_id=" + encodeURIComponent(id)),
         has("worksample") ? wsLoad(id) : null, api("decisions?candidate_id=" + encodeURIComponent(id), "GET", null, []),
@@ -1565,6 +1573,7 @@
       Object.assign(c, full); state.resBy = state.resBy || {}; state.resBy[id] = res; state.msgsBy = state.msgsBy || {}; state.msgsBy[id] = msgs; state.wsBy[id] = ws; state.decBy[id] = dec;
       if (why) state.reasonBy[id] = why; else delete state.reasonBy[id];
       if (state.decisions) state.decisions[id] = dec;
+      state.caseBy[id] = await caseP;
     }
     if (!state.boot) await loadBoot();
     if (!id) openRecord("New candidate", roleName(c.role_id), `<div class="reclayout solo">${decisionHtml(c, id)}</div>`, null, "");
@@ -1579,7 +1588,10 @@
       // call in short and the first answers, the evidence for the call beside the Decision panel; then one line per part. The Next step
       // shows once, in the Decision panel (its own panel here repeated it).
       const early = !sheets.length && reachedIdx(c) < stageIdx("interview booked");
-      const overview = (sheets.length ? nextCallHtml(c, sheets[0]) : "") + (early ? `<section class="ovcard" id="ovread">${readLight(c)}${answersLight(c)}</section>` : ovLater(c)) +
+      // (a person with a case reply: the case read in short leads, as the newer and fuller screening read; the CV read is its row and tab.
+      // Not in a blind batch, where readLight says the read shows after the call)
+      const kase = caseFor(c), lead = kase ? caseLight(kase) : readLight(c);
+      const overview = (sheets.length ? nextCallHtml(c, sheets[0]) : "") + (early ? `<section class="ovcard" id="ovread">${lead}${answersLight(c)}</section>` : ovLater(c)) +
         `<div class="ovrows" id="ovrows" hidden></div>`;
       // (the part shown before the Decision panel in the page, so focus and a screen reader go tabs, part, panel, as the eye does; the
       // grid still puts the panel on the right, and last on a narrow screen: review, 14 Dec 2026)
@@ -1589,6 +1601,7 @@
       stepGate(c); drawTabs(c);
       if (focus) openSec(focus, true);
       bindScoreBlock(c); bindWsBlock(c); bindMsgs($("#recbody"), c); bindCvCheck($("#recbody"), () => render(true)); bindFileAdd(c);
+      bindCaseDetail($("#recbody"), true);
     }
     bindRecordForm(c, id, carry);
     // the record J opens next, read ahead once this one is drawn
@@ -1602,7 +1615,9 @@
   const cardsOn = (c) => !!rubricOf(c.role_id) && (cardsShown(c) || asked(c, "cards"));
   const wsOn = (c) => wsShown(c) || asked(c, "ws");
   // (the test's tab named as its status reads, "Test assignment": 14 Dec 2026)
-  const sectionList = (c, sheets) => [["cards", "Scorecards", cardsSummary(c), cardsOn(c) ? scoreBlock(c) : ""], ["ws", "Test assignment", wsSummary(c), wsBlock(c)],
+  // (the case reply's part, where the person has one: its title, e.g. "Doors case", and Claude's call and the recruiter's in one line)
+  const caseSec = (c) => { const k = caseFor(c); return k ? ["case", k.rubric.title || "Case", caseSum(k), caseDetail(k.r, null, { card: true, rubric: k.rubric })] : ["case", "Case", "", ""]; };
+  const sectionList = (c, sheets) => [caseSec(c), ["cards", "Scorecards", cardsSummary(c), cardsOn(c) ? scoreBlock(c) : ""], ["ws", "Test assignment", wsSummary(c), wsBlock(c)],
     ["msgs", "Messages", msgsSummary(c), messagesHtml(c)], ["app", "Application", appSummary(c), applicationHtml(c)],
     ["earlier", "Earlier calls", earlierSummary(c, sheets.slice(1)), sheets.length > 1 ? earlierHtml(c, sheets.slice(1)) : ""]];
   // The sections someone may need before their step, as one quiet line at the card's end (not on a closed record: its steps are over)
@@ -1624,7 +1639,7 @@
   function syncSections(c) {
     const rest = isOpen(c.id) && $("#recbody .recrest");
     if (!rest) return;
-    const order = ["read", "cards", "ws", "msgs", "app", "earlier"], at = (k) => rest.querySelector(`:scope > #sec-${k}`);
+    const order = ["read", "case", "cards", "ws", "msgs", "app", "earlier"], at = (k) => rest.querySelector(`:scope > #sec-${k}`);
     for (const [k, t, sm, b] of sectionList(c, parseSheets(c.interview_sheet))) {
       if (!b || $("#sec-" + k)) continue;
       const next = order.slice(order.indexOf(k) + 1).map(at).find(Boolean) || rest.querySelector(":scope > #reclater");
@@ -1634,6 +1649,7 @@
       if (k === "ws") bindWsBlock(c);
       if (k === "msgs") bindMsgs($("#sec-msgs"), c);  // a blind record's, once its call is saved
       if (k === "app") bindFileAdd(c);
+      if (k === "case") bindCaseDetail($("#recbody"), true);
     }
     // the tabs, the Overview's rows and the Open early line follow the parts the card has now; a step the stage now reaches shows
     stepGate(c); drawTabs(c);
@@ -2005,7 +2021,12 @@
           ["interview", "second"].forEach((s) => { const row = f.querySelector(`.drow[data-dstep="${s}"]`); if (!row || !rowDirty(row)) redraw(s); });
           // a blind record shows Claude's read now, and hides it again when the call is taken back (the Overview's short read too)
           if (wasBlind !== blindNow(c)) { const rb = $("#sec-read .rsec-b"); if (rb) rb.innerHTML = readBlock(c); setSum("read", readSummary(c));
-            const ov = $("#ovread"); if (ov) ov.innerHTML = readLight(c) + answersLight(c); }
+            const ov = $("#ovread"); if (ov) ov.innerHTML = (caseFor(c) ? caseLight(caseFor(c)) : readLight(c)) + answersLight(c);
+            // the case comes and goes with the read (16 Dec): syncSections above adds its part; hidden again, the part leaves; the Message
+            // screen follows unless a scorecard is being typed
+            if (!caseFor(c) && $("#sec-case")) $("#sec-case").remove();
+            const sb = $("#scoreblock"); if (sb && !$("#scform")) { sb.outerHTML = scoreBlock(c); bindScoreBlock(c); }
+            drawTabs(c); }
         }
         // (14 Dec 2026) the steps' lines and the Current step follow every save, a decision's alone too; a step refused stays in sight
         stepGate(c); setNow(c);
@@ -2787,6 +2808,9 @@
   // own call, set here. The criteria open in the document window.
   const hasCases = () => ((state.boot && state.boot.features) || []).includes("cases");
   state.caseDraft = {};  // a call picked or a note typed on the page and not saved yet, by candidate
+  // the card's case (16 Dec 2026, Yana on Anastasia Rahmanova's card: "I don't see the AI screening yet. I only see a scorecard with two
+  // items"): the reply's review and its criteria, by candidate, read with the card (caseOf); null where the person has no case reply
+  state.caseBy = {};
   const CASE_RANK = { Invite: 0, "Check on the call": 1, Decline: 2, "No answer": 3 };
   const CASE_SCORE = { 2: ["Yes", "ok"], 1: ["Partly", "warn"], 0: ["No", "bad"] };
   const casePill = (call) => pill(call, call === "Invite" ? "ok" : call === "Decline" ? "bad" : call ? "warn" : "");
@@ -2815,6 +2839,38 @@
     const open = openRoles().map((r) => r.id), listed = ((await api("cases", "GET", null, [])) || []).filter((k) => open.includes(k.role_id));
     const got = await Promise.all(listed.map((k) => api("cases/" + encodeURIComponent(k.id), "GET", null, null)));
     return (state.caseCache = { ver, listed: listed.filter((k, i) => got[i]), data: Object.fromEntries(listed.map((k, i) => [k.id, got[i]]).filter(([, d]) => d)) });
+  }
+  // A person's case reply for their card: { r: the review (with its search), rubric }, or null. From the same read as the Screening tab, so
+  // the card and the tab never tell two stories; a read that fails leaves the card as it was before cases.
+  async function caseOf(id) {
+    if (!id || !hasCases()) return null;
+    try {
+      const { listed, data } = await caseRead();
+      for (const k of listed) { const r = (data[k.id].reviews || []).find((x) => x.candidate_id === id); if (r) return { r: { ...r, role_id: k.role_id }, rubric: data[k.id].rubric || {} }; }
+    } catch (e) { /* (the card opens without it) */ }
+    return null;
+  }
+  // The case as the card may show it: not on a blind batch's card before the viewer's own call, where Claude's read is hidden (review, 16 Dec)
+  function caseFor(c) { return c && state.caseBy[c.id] && !blindNow(c) ? state.caseBy[c.id] : null; }
+  // After the case call is saved on the card: only what shows the case is drawn again (its part, its row, the Overview's lead or score row,
+  // the Message screen), so a scorecard, a message or a panel edit typed elsewhere on the card stays; nothing when the card was closed or
+  // J/K moved on meanwhile (review, 16 Dec)
+  async function caseCardRedraw(cid) {
+    const k = state.caseBy[cid] = await caseOf(cid), c = (state.candidates || []).find((x) => x.id === cid);
+    if (!isOpen(cid) || !c) return;
+    const kase = caseFor(c), sec = $("#sec-case .rsec-b");
+    if (sec && kase) { sec.innerHTML = caseDetail(kase.r, null, { card: true, rubric: kase.rubric }); bindCaseDetail($("#recbody"), true); setSum("case", caseSum(kase)); }
+    const ov = $("#ovread"); if (ov && kase && $("#ovread [data-caselead]")) ov.innerHTML = caseLight(kase) + answersLight(c);
+    const ol = $("#ovlater"); if (ol) { const html = ovLater(c); if (html) ol.outerHTML = html; }
+    const sb = $("#scoreblock"); if (sb && sb.dataset.cur === "message" && !$("#scform")) { sb.outerHTML = scoreBlock(c); bindScoreBlock(c); }
+    void k; drawTabs(c);
+  }
+  // A case call picked and not saved, dropped (the card's "Close anyway"); the Screening page behind drawn again so it doesn't keep showing it
+  const CASE_UNSAVED = "your call on the case";
+  function dropCaseDraft(cid) {
+    if (!cid || !state.caseDraft[cid]) return;
+    delete state.caseDraft[cid];
+    if (state.view === "screening" && $("#view")) renderScreening($("#view"));
   }
   async function renderCases(view) {
     const { listed, data } = await caseRead();
@@ -2896,8 +2952,11 @@
   // calls as the Decision panel's rows (the recruiter's own row is where she makes it), then Claude's read as the card's rows: the answer,
   // then the CV, each part not a Yes with the words that decided it, the Yes parts one line. Under the card, the card's part bars: the reply
   // (open: the full answer shows) and the intro-call questions.
-  function caseDetail(r, byId) {
-    const c = byId.get(r.candidate_id) || {}, s = r.scores || {}, rubric = state.caseData.rubrics[r.case_id] || {};
+  // On the card (opt.card, 16 Dec 2026: the card's own Doors case part) the same rows without the name and CV, which the card's header has,
+  // and the reply and the questions as labelled blocks inside the part rather than part bars of their own.
+  function caseDetail(r, byId, opt) {
+    const card = !!(opt && opt.card), c = card ? {} : byId.get(r.candidate_id) || {}, s = r.scores || {};
+    const rubric = (opt && opt.rubric) || (state.caseData && state.caseData.rubrics[r.case_id]) || {};
     // a quote another part already showed is named, not repeated (the same sentence stood under three parts)
     const seen = new Map();
     const group = (title, pct, crit, got, note) => {
@@ -2921,12 +2980,17 @@
         <span class="dact"><button type="submit" class="btn small">Save</button></span></div></form>`; })()
       : r.person_call ? `<div class="drow ro"><span class="dwho">${h(who || "Recruiter")}</span>${casePill(r.person_call)}<span class="dreason">${h(r.person_note || "")}</span></div>`
       : `<div class="drow ro"><span class="dwho">${h(who || "Recruiter")}</span><span class="muted small">not made yet</span></div>`;
-    return `<article class="card casedetail" data-cid="${h(r.candidate_id)}">
-      <div class="cdhead"><div><h3><a class="name" href="#candidates/${encodeURIComponent(r.candidate_id)}" data-open="${h(r.candidate_id)}">${h(c.name || r.candidate_id)}</a></h3>${meta ? `<p class="muted small">${meta}</p>` : ""}</div>${cvOpen({ id: r.candidate_id, cv_file: c.cv_file })}</div>
-      <div class="cdcalls"><div class="drow ro"><span class="dwho">Claude</span>${claudePill(r)}<span class="dreason">${h(caseRule(r))}</span></div>${person}</div>
+    const why = `<div class="cdcalls"><div class="drow ro"><span class="dwho">Claude</span>${claudePill(r)}<span class="dreason">${h(caseRule(r))}</span></div>${person}</div>
       ${showDiff ? `<p class="small muted">${h(r.differs)}</p>` : ""}
       ${s.answered_case === false ? `<p class="small">${h(s.not_answered_note || r.reason)}</p>` : group("Answer", s.answer_pct, rubric.answer, s.answer, "")}
-      ${group("CV", s.cv_pct, rubric.cv, s.cv, cvNote)}
+      ${group("CV", s.cv_pct, rubric.cv, s.cv, cvNote)}`;
+    if (card) return `<div class="casedetail incard" data-cid="${h(r.candidate_id)}" data-case="${h(r.case_id)}">${why}
+      ${asks.length ? `<div class="critgroup"><span class="lbl">Ask on the intro call</span><ul class="cdasks">${asks.map((a) => `<li>${h(a.ask)}</li>`).join("")}</ul></div>` : ""}
+      ${parts.length ? `<div class="critgroup"><span class="lbl">Their reply${r.reply_at ? ` · ${h(fmt(r.reply_at))}` : ""}</span>${parts.map((p) => `<p class="casereply">${h(p)}</p>`).join("")}</div>` : ""}
+      <div><button type="button" class="chip link" data-crit="${h(r.case_id)}">How Claude scores</button></div></div>`;
+    return `<article class="card casedetail" data-cid="${h(r.candidate_id)}">
+      <div class="cdhead"><div><h3><a class="name" href="#candidates/${encodeURIComponent(r.candidate_id)}" data-open="${h(r.candidate_id)}">${h(c.name || r.candidate_id)}</a></h3>${meta ? `<p class="muted small">${meta}</p>` : ""}</div>${cvOpen({ id: r.candidate_id, cv_file: c.cv_file })}</div>
+      ${why}
       <div><button type="button" class="chip link" data-crit="${h(r.case_id)}">How Claude scores</button></div>
     </article>
     <details class="rsec" open><summary><span class="rsec-t">Their reply</span><span class="rsec-s">${r.reply_at ? `replied ${h(fmt(r.reply_at))}` : ""}</span></summary>
@@ -2934,14 +2998,45 @@
     ${asks.length ? `<details class="rsec"><summary><span class="rsec-t">Ask on the intro call</span><span class="rsec-s">${asks.length === 1 ? "1 question" : `${asks.length} questions`}</span></summary>
       <div class="rsec-b"><ul class="cdasks">${asks.map((a) => `<li>${h(a.ask)}</li>`).join("")}</ul></div></details>` : ""}`;
   }
-  // the detail's buttons: Open card, and the person's own call (pick, a note, Save) where the call is theirs
-  function bindCaseDetail(view) {
-    const d = view.querySelector(".casedetail"); if (!d) return;
+  // The recruiter's call on the case as the card names it: "Yana: Invite", the reader's own "My call: Invite"; "" before it is made
+  function casePersonText(r) {
+    if (!r.person_call) return "";
+    const own = r.person_by ? !!state.boot && r.person_by === state.boot.who : caseMine(r.role_id);
+    return `${own ? "My call" : firstName(r.person_by || loginOf(roleOf(r.role_id).recruiter) || "") || "Recruiter"}: ${r.person_call}`;
+  }
+  // the case part's line on the card (its tab's row on the Overview): "Claude: Invite · 74% overall · Yana: Invite"
+  function caseSum(k) {
+    const r = k.r, s = r.scores || {};
+    return [`Claude: ${r.call || "no call yet"}`, r.call === "No answer" ? "" : `${pctText(s.overall)} overall`, casePersonText(r)].filter(Boolean).join(" · ");
+  }
+  // The card's Overview while the person is in screening (16 Dec 2026, Yana: "I don't see the AI screening yet"): the case read in short,
+  // as readLight gives the CV read: Claude's call and the case, the scores with the recruiter's call in one line, the parts that are No or
+  // Partly by name, the questions for the intro call. The reply and each part's words are the case's own part (its row under this).
+  function caseLight(k) {
+    const r = k.r, s = r.scores || {}, rb = k.rubric || {};
+    const named = (sc) => [...(rb.answer || []).filter((x) => ((s.answer || {})[x.id] || {}).score === sc), ...(rb.cv || []).filter((x) => ((s.cv || {})[x.id] || {}).score === sc)].map((x) => x.label);
+    const no = s.answered_case === false ? [] : named(0), partly = s.answered_case === false ? [] : named(1), asks = Array.isArray(s.ask) ? s.ask : [];
+    const nums = s.answered_case === false ? (s.not_answered_note || r.reason || "") : `${pctText(s.answer_pct)} answer · ${pctText(s.cv_pct)} CV · ${pctText(s.overall)} overall`;
+    // (the questions as a count that opens the part, as Screening's own bar names them: light first, review 16 Dec; the part's row on the
+    // Overview is left out while this lead shows the case: drawTabs, data-caselead)
+    return `<div class="readhead" data-caselead><h3>Claude: ${h(r.call || "no call yet")} <span class="muted">· ${h(rb.title || "Case")}</span></h3></div>
+      <p class="small">${h([nums, casePersonText(r)].filter(Boolean).join(" · "))}</p>
+      ${no.length ? `<p class="small"><span class="lbl">No</span> ${no.map(h).join(" · ")}</p>` : ""}
+      ${partly.length ? `<p class="small"><span class="lbl">Partly</span> ${partly.map(h).join(" · ")}</p>` : ""}
+      ${asks.length ? `<p class="small"><span class="lbl">Ask on the intro call</span><button type="button" class="linkbtn" data-tabgo="case">${asks.length === 1 ? "1 question" : `${asks.length} questions`}</button></p>`
+        : `<p class="small"><button type="button" class="linkbtn" data-tabgo="case">Their reply</button></p>`}`;
+  }
+  // the detail's buttons: Open card, and the person's own call (pick, a note, Save) where the call is theirs. onCard: the card's Doors case
+  // part (#recbody), whose review is the card's own (state.caseBy) and whose Save draws the card again on the same part.
+  function bindCaseDetail(view, onCard) {
+    const d = view.querySelector(onCard ? ".casedetail.incard" : ".casedetail"); if (!d) return;
+    const cid = d.dataset.cid, kase = onCard ? state.caseBy[cid] : null;
     // the name opens the card over the page, ‹ › walking this list
     d.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", (e) => { e.preventDefault(); state.recOrder = (state.caseOrder || []).slice(); openCandidate(b.dataset.open); }));
-    d.querySelectorAll("[data-crit]").forEach((b) => b.addEventListener("click", () => openCaseCriteria(state.caseData.rubrics[b.dataset.crit])));
+    d.querySelectorAll("[data-crit]").forEach((b) => b.addEventListener("click", () => openCaseCriteria((kase && kase.rubric)
+      || (state.caseData && state.caseData.rubrics[b.dataset.crit]) || ((state.caseCache && state.caseCache.data[b.dataset.crit]) || {}).rubric || {})));
     const f = d.querySelector("form.cdset"); if (!f) return;  // not the search's recruiter: her call shows, nothing to set (review, 15 Dec)
-    const cid = d.dataset.cid, stored = state.caseData.reviews.find((r) => r.candidate_id === cid) || {};
+    const stored = (kase ? kase.r : state.caseData.reviews.find((r) => r.candidate_id === cid)) || {};
     const draft = () => state.caseDraft[cid] || (state.caseDraft[cid] = { call: stored.person_call || "", note: stored.person_note || "" });
     const drop = () => { const x = state.caseDraft[cid]; if (x && x.call === (stored.person_call || "") && x.note.trim() === (stored.person_note || "")) { delete state.caseDraft[cid]; delete f.dataset.dirty; } };
     bindSeg(d, "casecall", (v) => { draft().call = v; d.querySelectorAll('[data-seg="casecall"] button').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v))); drop(); });
@@ -2954,6 +3049,17 @@
       try {
         await api(`cases/${encodeURIComponent(stored.case_id)}/${encodeURIComponent(cid)}`, "PUT", { call, note });
         delete state.caseDraft[cid]; state.caseCache = null;  // read again with the call saved
+        // on the card: the card again, on this part (the same card keeps its tab), and the Screening list behind it with the call saved
+        // (review, 16 Dec: only the case's parts, not the whole card, so nothing typed elsewhere on it is lost; and the Screening address,
+        // when it names this person in a group, moves to the group they are in now, as the page's own Save does, so the list behind keeps
+        // them picked with no "isn't in" notice)
+        if (onCard) { notice(""); await caseCardRedraw(cid);
+          if (state.view === "screening" && $("#view")) {
+            const [v, grp, hid] = decodeURIComponent((location.hash || "").slice(1)).split("/"), now = (state.caseBy[cid] && state.caseBy[cid].r) || { ...stored, person_call: call };
+            if (v === "screening" && hid === cid && grp && grp !== "all") histReplace(null, scrLink(caseGroup(now), cid));
+            renderScreening($("#view"));
+          }
+          return; }
         // the person stays picked, under the group they are in now (a Not sure made a call leaves Not sure)
         const grp = (view.querySelector('[data-seg="scrgrp"] button[aria-pressed="true"]') || {}).dataset?.v || "all", saved = { ...stored, person_call: call };
         const to = scrLink(grp === "all" ? "all" : caseGroup(saved), cid);
@@ -3011,10 +3117,14 @@
     const rub = rubricOf(c.role_id);
     if (!rub) return "";
     const cards = cardsFor(c.id), me = state.boot.who;
+    // A search with a written case: its review is the Message screen's score (16 Dec 2026, Yana on Anastasia Rahmanova's card: "I don't see
+    // the AI screening yet. I only see a scorecard with two items"), so that stage counts as scored and shows the case's calls, not a form
+    const kase = caseFor(c) && rub.stages.some(([st]) => st === "message") ? caseFor(c) : null;
+    const scoredAt = (st) => cards.some((k) => k.stage === st) || (!!kase && st === "message");
     // Only the stages that have a card, plus the step after the latest of them (the one coming up, to score), and the stage asked for;
     // the card opens on the latest stage scored (Kostya, 14 Dec 2026, on Maria Cecilia's card before her proposal: "Intro call. No cards for
     // this stage yet." came first)
-    const withCards = rub.stages.filter(([st]) => cards.some((k) => k.stage === st)), lastWith = withCards[withCards.length - 1];
+    const withCards = rub.stages.filter(([st]) => scoredAt(st)), lastWith = withCards[withCards.length - 1];
     const known0 = OUTCOME.includes(c.stage) || isClosedRole(roleOf(c.role_id));
     const upNext = known0 ? null : rub.stages[lastWith ? rub.stages.indexOf(lastWith) + 1 : 0];
     const cur = state.cardStage[c.id] || (lastWith || upNext || rub.stages[0])[0];
@@ -3022,11 +3132,22 @@
     const here = cards.filter((k) => k.stage === cur).sort((a, b) => scorerRank(a.scorer) - scorerRank(b.scorer));
     const ai = here.find((k) => k.scorer === "ai"), mine = here.find((k) => k.scorer === me);
     const edit = state.cardEdit && state.cardEdit.cid === c.id && state.cardEdit.stage === cur ? state.cardEdit : null;
-    const tabStages = rub.stages.filter(([st]) => cards.some((k) => k.stage === st) || st === cur || (upNext && st === upNext[0]));
+    const tabStages = rub.stages.filter(([st]) => scoredAt(st) || st === cur || (upNext && st === upNext[0]));
     // the rest of the scorecard's stages one click away, folded, for a stage the record reached with no card before it (re-check, 14 Dec)
     const otherStages = rub.stages.filter((s) => !tabStages.includes(s));
     const tabs = (tabStages.length > 1 ? seg("cardstage", tabStages.map(([st, l]) => [st, l + (cards.some((k) => k.stage === st) ? ` · ${cards.filter((k) => k.stage === st).length}` : "")]), cur) : "") +
       (otherStages.length ? `<details class="fold plain"><summary>Other stages</summary>${seg("cardstage", otherStages.map(([st, l]) => [st, l]), "")}</details>` : "");
+    // the Message screen of a person with a case reply and no card there: the case's two calls, as its part shows them, and the way to it
+    if (kase && cur === "message" && !cards.some((k) => k.stage === "message")) {
+      // (the reader's own row is "My call" before the call too, never her own name: review, 16 Dec)
+      const r = kase.r, pt = casePersonText(r), [pwho, pcall] = pt ? [pt.slice(0, pt.lastIndexOf(": ")), r.person_call]
+        : [caseMine(r.role_id) ? "My call" : firstName(loginOf(roleOf(r.role_id).recruiter) || "") || "Recruiter", ""];
+      return `<div class="secin" id="scoreblock" data-cur="${h(cur)}"><div class="readhead"><div><h3>${h(curLabel)} <span class="muted">· ${h(kase.rubric.title || "Case")}</span></h3></div></div>
+        ${tabs}
+        <div class="cdcalls"><div class="drow ro"><span class="dwho">Claude</span>${claudePill(r)}<span class="dreason">${h(caseRule(r))}</span></div>
+          <div class="drow ro"><span class="dwho">${h(pwho)}</span>${pcall ? `${casePill(pcall)}<span class="dreason">${h(r.person_note || "")}</span>` : '<span class="muted small">not made yet</span>'}</div></div>
+        <div class="pact"><button type="button" class="btn ghost small" data-tabgo="case">Open ${h(kase.rubric.title || "the case")}</button></div></div>`;
+    }
     const tested = (r) => (r.stages || "").split(",").includes(cur);
     const rowsFor = rub.scored.filter((r) => tested(r) || here.some((k) => itemOf(k, r.id).score != null));
     const untested = rub.scored.filter((r) => !rowsFor.includes(r));
@@ -3613,9 +3734,14 @@
     if ($('#recbody .scrmsg[data-dirty="1"], #recbody .rmsg[data-dirty="1"]')) parts.push("an edited message");
     if ([...document.querySelectorAll("#recbody .logform:not([hidden]) textarea")].some((t) => t.value.trim())) parts.push("a message not logged yet");
     if ($("#recbody form[data-wsup][data-dirty]")) parts.push("the work sample file or link");
+    // a call on the case reply picked or a reason typed on the card's case part (16 Dec 2026)
+    if ($("#recbody .casedetail.incard form.cdset") && state.caseDraft[$("#recdlg").dataset.cid]) parts.push(CASE_UNSAVED);
     return parts;
   };
-  const closeOk = () => { const p = unsavedParts(); if (!p.length || confirm(`${p.join(", ")}: not saved. Close the record anyway?`)) return true;
+  // (a case call dropped with "Close anyway" is dropped for good, here where every way out of the card asks: review, 16 Dec)
+  const closeOk = () => { const p = unsavedParts(); if (!p.length || confirm(`${p.join(", ")}: not saved. Close the record anyway?`)) {
+      if (p.includes(CASE_UNSAVED)) dropCaseDraft($("#recdlg").dataset.cid);
+      return true; }
     revealUnsaved(); return false; };
   // Kept open at that question: the tab that holds what isn't saved comes up (14 Dec 2026, the card's tabs: it could sit on a hidden one),
   // and a Notes change opens its fold
@@ -3623,6 +3749,7 @@
     if ($("#recbody #scform[data-dirty]")) openSec("cards");
     else if ($('#recbody .scrmsg[data-dirty="1"], #recbody .rmsg[data-dirty="1"]') || [...document.querySelectorAll("#recbody .logform:not([hidden]) textarea")].some((t) => t.value.trim())) openSec("msgs");
     else if ($("#recbody form[data-wsup][data-dirty]")) openSec("ws");
+    else if ($("#recbody .casedetail.incard form.cdset") && state.caseDraft[$("#recdlg").dataset.cid]) openSec("case");
     // (14 Dec 2026: the steps' plain names; a Due or Follow-up note opens its fold, a stage the Stage picker)
     const f = $("#cform"), nf = f && f.querySelector("details.notesfold:not([data-fold])"), what = f && f._what ? f._what() : [];
     if (nf && !nf.open && what.includes("Notes")) nf.open = true;
