@@ -911,9 +911,12 @@
   // recruiter's own LinkedIn sign-in, so no robot can save it), and she downloads it and chooses it here or drops it on the row. The browser
   // reads it and sends it to Studio, signed in as she is (POST files/<ID>/add); Studio saves it in hello@'s Drive and puts the link in
   // Files they sent. A file named as a CV is saved as a CV, whatever the kind picked.
+  // A file over 25 MB (17 Dec 2026, Yana couldn't add Brenda Alves's 34 MB proposal PDF: "bigger than 25 mb"; Kostya: "why it's 25 mb not
+  // a fucking recording link") goes on as its Google Drive link (POST files/<ID> {kind, files: [{name, url}]}), any size, recordings too.
   const FILE_ADD_MAX = 25 * 1048576;
   const fileAddHtml = (c) => `<form class="links wsform fileadd" data-fileadd="${h(c.id)}"><span class="lbl">Add a file</span>
-        <div class="wsrow"><input type="file" name="file" multiple aria-label="File they sent"><select name="kind" aria-label="Kind of file"><option value="Portfolio">Portfolio</option><option value="CV">CV</option><option value="Other">Other</option></select><button type="button" class="btn small" data-fileact="add">Add</button></div>
+        <div class="wsrow"><input type="file" name="file" multiple aria-label="File they sent"><select name="kind" aria-label="Kind of file"><option value="Portfolio">Portfolio</option><option value="CV">CV</option><option value="Other">Other</option><option value="Recording">Recording</option></select><button type="button" class="btn small" data-fileact="add">Add</button></div>
+        <div class="wsrow"><input type="url" name="link" placeholder="https://drive.google.com/…" aria-label="Google Drive link"><input name="linkname" placeholder="Name, e.g. Proposal, Wed 16 Dec" aria-label="Name on the card"><button type="button" class="btn ghost small" data-fileact="link">Add link</button></div>
         <span class="saved" data-fileaddsaid></span></form>`;
   function bindFileAdd(c) {
     const f = document.querySelector(`#recbody form[data-fileadd="${CSS.escape(c.id)}"]`);
@@ -937,7 +940,7 @@
       const files = [...(list || [])];
       if (!files.length) return say("Choose the file first.", true);
       const bad = files.find((x) => !x.size || x.size > FILE_ADD_MAX);
-      if (bad) return say(`${bad.name} is ${bad.size ? "over 25 MB" : "empty"}. Nothing was saved.`, true);
+      if (bad) return say(bad.size ? `${bad.name} is over 25 MB. Paste its Google Drive link below instead. Nothing was saved.` : `${bad.name} is empty. Nothing was saved.`, true);
       busy(true);
       const saved = [];
       try {
@@ -954,8 +957,23 @@
       const again = document.querySelector(`#recbody form[data-fileadd="${CSS.escape(c.id)}"] [data-fileaddsaid]`);
       if (again) again.textContent = `Saved: ${saved.join(", ")}.`;
     };
+    // A Drive link with its name on the card: no upload, so no size limit
+    const linkIn = $('input[name="link"]', f), nameIn = $('input[name="linkname"]', f);
+    const addLink = async () => {
+      const url = linkIn.value.trim(), name = nameIn.value.trim();
+      if (!/^https:\/\/(drive|docs)\.google\.com\/\S+$/.test(url)) return say("Paste a Google Drive link.", true);
+      if (!name) return say("Give it a name for the card.", true);
+      busy(true);
+      let r;
+      try { r = await api("files/" + encodeURIComponent(c.id), "POST", { kind: kindIn.value, files: [{ name, url }] }); c.files = JSON.stringify(r.files || []); }
+      catch (e) { busy(false); return say(`Not saved: ${(e && e.message) || e}`, true); }
+      forget(); await render(true); await openCandidate(c.id); openSec("app", true);
+      const again = document.querySelector(`#recbody form[data-fileadd="${CSS.escape(c.id)}"] [data-fileaddsaid]`);
+      if (again) again.textContent = r.added ? `Saved: ${name}.` : `${name} is already on the card.`;
+    };
     $('[data-fileact="add"]', f).addEventListener("click", () => add(fileIn.files));
-    f.addEventListener("submit", (e) => { e.preventDefault(); add(fileIn.files); });
+    $('[data-fileact="link"]', f).addEventListener("click", addLink);
+    f.addEventListener("submit", (e) => { e.preventDefault(); if (linkIn.value.trim() && !fileIn.files.length) addLink(); else add(fileIn.files); });
     f.addEventListener("dragover", (e) => { e.preventDefault(); f.classList.add("over"); });
     f.addEventListener("dragleave", () => f.classList.remove("over"));
     f.addEventListener("drop", (e) => { e.preventDefault(); f.classList.remove("over"); add(e.dataTransfer && e.dataTransfer.files); });
