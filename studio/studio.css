@@ -1099,6 +1099,7 @@ button.dlater:hover .lbl{color:var(--ink)}
 .ntcbody{display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.55;max-width:80ch}
 .ntcbody p{white-space:pre-wrap;overflow-wrap:anywhere}
 .ntcbody blockquote{margin:0;padding:2px 0 2px 10px;border-left:3px solid var(--warn-bg);font-style:italic;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.ntcsug>.lbl{display:block;margin-bottom:4px}
 .ntcact,.ntcstat{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .ntcstat>span{font-size:13.5px;color:var(--muted);overflow-wrap:anywhere;min-width:0}
 .ntcact .linkbtn{font-size:13px;color:var(--muted)}

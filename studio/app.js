@@ -4543,7 +4543,8 @@
 
   // ---------- notifications (14 Dec 2026) ----------
   // Kostya, 14 Dec 2026: a "platform-driven flow so i don't need to follow yana on each step she makes". A robot finds what went off the
-  // norm in a person's search work and sends it here with its context (what happened, the norm and where it comes from, what to do, links);
+  // norm in a person's search work and sends it here with its context (what happened, what Claude suggests, links; the norm itself stays out
+  // of the text since 17 Dec 2026, Kostya: "she got it");
   // she marks it Done, or Not an issue with why. Kostya sees every notification and marks each Useful or Noise; the person never gets that
   // QA (the Worker leaves its fields out of her rows, and the app draws no QA for her). The rules for what is sent: 07_Agents/studio/NOTICES.md.
   // The tab's count is plain text in its label, as "Filters · n" (Kostya, 8 Dec: no new badge, pill, dot or colour).
@@ -4578,15 +4579,19 @@
     quietGet("notices?status=open&limit=500", null).then((r) => ntcLabel(ntcRows(r).filter((n) => n.status === "open").length)).catch(() => {});
   }
   // The body: plain text with its line breaks; a line that starts with "> " is a quote, in the style of the quotes in Claude's read; a web
-  // address in it is a link. Everything is escaped first (linkify).
+  // address in it is a link. Everything is escaped first (linkify). A line that starts "Claude suggests:" opens the robot's advice, which
+  // goes under its own small label "Claude suggests" (Kostya, 17 Dec 2026: "let's name this block in notifications - Claude advises or
+  // Claude suggests"), up to the next quote or the end.
+  const NTC_SUGGEST = /^Claude suggests:\s*/i;
   function ntcBody(t) {
     const blocks = [];
     String(t || "").replace(/\r\n?/g, "\n").split("\n").forEach((l) => {
-      const quote = /^>( |$)/.test(l), line = quote ? l.replace(/^> ?/, "") : l, last = blocks[blocks.length - 1];
-      if (last && last.quote === quote) last.lines.push(line); else blocks.push({ quote, lines: [line] });
+      const quote = /^>( |$)/.test(l), sug = !quote && NTC_SUGGEST.test(l), line = quote ? l.replace(/^> ?/, "") : sug ? l.replace(NTC_SUGGEST, "") : l, last = blocks[blocks.length - 1];
+      if (!sug && last && last.quote === quote) last.lines.push(line); else blocks.push({ quote, sug, lines: [line] });
     });
     return blocks.map((b) => { const text = b.lines.join("\n").replace(/^\n+|\n+$/g, "");
-      return !text ? "" : b.quote ? `<blockquote>${linkify(text)}</blockquote>` : `<p>${linkify(text)}</p>`; }).join("");
+      return !text ? "" : b.quote ? `<blockquote>${linkify(text)}</blockquote>`
+        : b.sug ? `<div class="ntcsug"><span class="lbl">Claude suggests</span><p>${linkify(text)}</p></div>` : `<p>${linkify(text)}</p>`; }).join("");
   }
   // The links as chips: a record opens over the view (as a Screening card's name does), a document over the view, another in-app link (#…)
   // goes through follow, a web address opens in a new tab; anything else is left out. The record the notification is about gets a chip of
